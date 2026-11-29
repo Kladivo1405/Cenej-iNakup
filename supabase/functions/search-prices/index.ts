@@ -419,7 +419,8 @@ async function searchTus(q:string){
  ])if(row.image)photos.set(row.url,row.image);
  const urls=new Set(api.status==="fulfilled"?api.value.map(row=>row.url):[]);
  const fromStore=store.status==="fulfilled"?store.value.links:[];
- const ranked=fromStore.map(url=>({url,rank:candidateRank(new URL(url).pathname.replace(/\/$/,""),q,terms)}))
+ const rankCandidate=candidateRanker(q,terms);
+ const ranked=fromStore.map(url=>({url,rank:rankCandidate(new URL(url).pathname.replace(/\/$/,""))}))
    .filter(item=>item.rank>0).sort((a,b)=>b.rank-a.rank);
  for(const {url} of ranked)urls.add(url);
  for(const card of catalog)urls.add(card.url);
@@ -713,12 +714,15 @@ function lidlGridOffers(html:string,url:string,q?:string,upcoming=false,now=Date
   if(!tiles.length&&url.includes("/h/"))throw new Error("Lidl: neprepoznana kategorija izdelkov");
   const offers=new Map<string,LidlOffer>();
   const requested=q?parseQuantity(q):null;
+  const diapers=q&&productType(q)==="diapers";
+  const spread=q&&(hazelnutSpreadQuery(q)||nutellaQuery(q));
   for(const tile of tiles){
     let p;
     try{p=JSON.parse(decodeHtml(tile[1]));}catch{continue;}
     const path=p.canonicalPath;
     if(typeof path!=="string"||!/^\/p\/[a-z0-9-]+\/p\d+$/.test(path))continue;
     if(typeof p.fullTitle!=="string"||p.price?.currencyCode!=="EUR"||p.price.variantsHaveDifferentPrices)continue;
+    if(diapers&&!diaperProduct(p.fullTitle)||spread&&!hazelnutSpread(p.fullTitle,brandName(p.brand)??""))continue;
     const schedule=p.stockAvailability?.badgeInfoV2?.find((entry:any)=>
       entry.badges?.some((badge:any)=>String(badge.type).includes("DATE_RANGE"))&&
       Number.isFinite(entry.validFrom)&&Number.isFinite(entry.validUntil));
@@ -844,11 +848,12 @@ async function searchCatalogDetails(store:"Lidl"|"Hofer",q:string){
   if(!terms.length)return [];
   const path=store==="Hofer"?/^\/izdelek\/[a-z0-9-]+$/:/^\/p\/[a-z0-9-]+\/p\d+$/;
 
+  const rankCandidate=candidateRanker(q,terms);
   const candidates=[...new Set(links)].flatMap(link=>{
     try{
       const url=new URL(link);
       if(url.origin!==cfg.base||!path.test(url.pathname))return [];
-      const rank=candidateRank(store==="Lidl"?url.pathname.replace(/\/p\d+$/,""):url.pathname,q,terms);
+      const rank=rankCandidate(store==="Lidl"?url.pathname.replace(/\/p\d+$/,""):url.pathname);
       return rank?[{url:url.href,rank}]:[];
     }catch{return [];}
   }).sort((a,b)=>b.rank-a.rank);
@@ -1064,35 +1069,60 @@ function discoveryTerms(q:string){
   if(hazelnutSpreadQuery(q))return ["lešnikov","namaz"];
   return searchWords(q);
 }
-function candidateRank(path:string,q:string,terms:string[],target=parseQuantity(q)){
-  const slug=norm(path.split("/").pop()??"");
-  const words=new Set(slug.split(" "));
-  const hits=terms.filter(word=>words.has(norm(word))).length;
-  if(hazelnutSpreadQuery(q))return hazelnutSpread(slug)?3:hits;
-  if(productType(q)==="diapers"){
-    if(!diaperProduct(slug))return 0;
-    const expected=requestedDiaperSize(q),observed=diaperSize(slug);
-    if(expected&&observed&&expected!==observed)return 0;
-    return 1+Number(Boolean(expected&&observed===expected))*5+searchWords(q).filter(word=>words.has(word)).length;
-  }
-  if(productType(q)==="laundry"){
-    if(productType(slug)!=="laundry")return 0;
-    const form=detergentForm(q),observed=detergentForm(slug);
-    if(form&&observed&&form!==observed)return 0;
-    return 1+Number(Boolean(form&&form===observed))*3+laundryTerms(q).filter(word=>words.has(word)).length;
-  }
-  if(greekYogurt(q)){
-    if(!greekYogurt(slug))return 0;
-    const size=parseQuantity(path);
-    if(!target||!size||size.unit!==target.unit||size.count!==target.count)return 1;
-    return 2+1/(1+Math.abs(size.amount-target.amount)*1000);
-  }
-  if(!hits)return 0;
-  const milk=productType(q)==="milk";
-  const type=milkType(slug);
-  if(milk&&type&&type!==milkType(q,"uht"))return 0;
+function candidateRanker(q:string,terms:string[],target=parseQuantity(q)){
+  const kind=productType(q);
+  const hazelnut=hazelnutSpreadQuery(q),greek=greekYogurt(q);
+  const wanted=terms.map(norm);
+  const diaper=kind==="diapers"?requestedDiaperSize(q):null;
+  const diaperWords=kind==="diapers"?searchWords(q):[];
+  const laundryForm=kind==="laundry"?detergentForm(q):null;
+  const laundryWords=kind==="laundry"?laundryTerms(q):[];
+  const requestedMilk=kind==="milk"?milkType(q,"uht"):null;
   const fat=q.match(/(\d+(?:[,.]\d+)?)\s*%/)?.[1]?.replace(/[,.]/," ");
-  return hits+(milk&&type?2:0)+(fat&&(" "+slug+" ").includes(" "+fat+" ")?4:0);
+  return (path:string)=>{
+    const slug=norm(path.split("/").pop()??"");
+    const words=" "+slug+" ";
+    const contains=(word:string)=>words.includes(" "+word+" ");
+    if(kind==="diapers"){
+      if(!/\b(?:plenice|plenicke|diapers|nappies)\b/.test(slug)||!diaperProduct(slug))return 0;
+      const observed=diaper?diaperSize(slug):null;
+      if(diaper&&observed&&diaper!==observed)return 0;
+      return 1+Number(Boolean(diaper&&observed===diaper))*5+diaperWords.filter(contains).length;
+    }
+    if(kind==="laundry"){
+      if(!/\b(?:detergent\w*|prasek|praln\w*|prah\w*|gel|kapsul\w*)\b/.test(slug)||productType(slug)!=="laundry")return 0;
+      const observed=laundryForm?detergentForm(slug):null;
+      if(laundryForm&&observed&&laundryForm!==observed)return 0;
+      return 1+Number(Boolean(laundryForm&&laundryForm===observed))*3+laundryWords.filter(contains).length;
+    }
+    if(greek){
+      if(!contains("jogurt")||!greekYogurt(slug))return 0;
+      const size=target?parseQuantity(path):null;
+      if(!target||!size||size.unit!==target.unit||size.count!==target.count)return 1;
+      return 2+1/(1+Math.abs(size.amount-target.amount)*1000);
+    }
+    const hits=wanted.filter(contains).length;
+    if(hazelnut&&/\b(?:namaz\w*|nutella)\b/.test(slug)&&hazelnutSpread(slug))return 3;
+    if(!hits)return 0;
+    const type=requestedMilk?milkType(slug):null;
+    if(type&&type!==requestedMilk)return 0;
+    return hits+(type?2:0)+(fat&&contains(fat)?4:0);
+  };
+}
+
+let mercatorProducts:{until:number;paths:Promise<string[]>}|undefined;
+function mercatorProductPaths(){
+  if(mercatorProducts&&mercatorProducts.until>Date.now())return mercatorProducts.paths;
+  const paths=(async()=>{
+    const response=await fetchPublic(mercatorOnline+"/sitemap.xml");
+    if(!response.ok)throw new Error("Mercator HTTP "+response.status);
+    const xml=await response.text();
+    const result=[...xml.matchAll(/<loc>\s*https:\/\/mercatoronline\.si(\/izdelek\/\d+\/[a-z0-9-]+)\s*<\/loc>/gi)].map(match=>match[1]);
+    if(!result.length)throw new Error("Mercator: zemljevid nima povezav do izdelkov");
+    return [...new Set(result)];
+  })().catch(error=>{mercatorProducts=undefined;throw error;});
+  mercatorProducts={until:Date.now()+5*60*1000,paths};
+  return paths;
 }
 async function searchRetailer(store:"Spar"|"Mercator",q:string,target=parseQuantity(q)){
   const spar=store==="Spar";
@@ -1101,19 +1131,18 @@ async function searchRetailer(store:"Spar"|"Mercator",q:string,target=parseQuant
   if(!terms.length)return [];
   const variants=[greekYogurt(q)?"grški":terms.join(" ")];
   if(spar&&productType(q)==="laundry"&&detergentForm(q)==="liquid")variants.push(["gel za pranje",...laundryTerms(q)].join(" "));
-  const discovery=spar?variants.map(term=>base+"/search?name="+encodeURIComponent(term)):[base+"/sitemap.xml"];
-  const mercatorPath=/^https:\/\/mercatoronline\.si(\/izdelek\/\d+\/[a-z0-9-]+)$/;
-  const pages=await Promise.allSettled(discovery.map(async url=>{
-    const response=await fetchPublic(url);
-    if(!response.ok)throw new Error(store+" HTTP "+response.status);
-    const body=await response.text();
-    return spar?sparProductPaths(body,q):[...body.matchAll(/<loc>([^<]+)<\/loc>/gi)]
-      .flatMap(m=>m[1].trim().match(mercatorPath)?.[1]??[]);
-  }));
-  if(pages.every(page=>page.status==="rejected"))throw pages[0].reason;
-  const paths=pages.flatMap(page=>page.status==="fulfilled"?page.value:[]);
-  if(!spar&&!paths.length)throw new Error("Mercator: zemljevid nima povezav do izdelkov");
-  const candidates=[...new Set(paths)].map(path=>({path,rank:candidateRank(path,q,terms,target)}))
+  let paths:string[];
+  if(spar){
+    const pages=await Promise.allSettled(variants.map(async term=>{
+      const response=await fetchPublic(base+"/search?name="+encodeURIComponent(term));
+      if(!response.ok)throw new Error("Spar HTTP "+response.status);
+      return sparProductPaths(await response.text(),q);
+    }));
+    if(pages.every(page=>page.status==="rejected"))throw pages[0].reason;
+    paths=[...new Set(pages.flatMap(page=>page.status==="fulfilled"?page.value:[]))];
+  }else paths=await mercatorProductPaths();
+  const rankCandidate=candidateRanker(q,terms,target);
+  const candidates=paths.map(path=>({path,rank:rankCandidate(path)}))
     .filter(p=>p.rank>0).sort((a,b)=>b.rank-a.rank).slice(0,12);
   const parse=spar?sparDetail:mercatorDetail;
   const out=[];
