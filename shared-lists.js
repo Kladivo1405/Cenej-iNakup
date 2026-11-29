@@ -51,6 +51,7 @@ function action(handler) {
 async function syncAccount(user) {
   if (account?.id === user?.id && account) return;
   account = user;
+  window.dispatchEvent(new Event('cn-notebook-account'));
   generation++;
   current = '';
   lists = [];

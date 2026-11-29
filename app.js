@@ -14,7 +14,7 @@ const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&
 const read=(k,f)=>{try{return JSON.parse(localStorage.getItem(k))??f}catch{return f}};
 const profilesKey='cn_profiles_v1',activeProfileKey='cn_active_profile_v1';
 const receiptKey='cn_receipt_prices_v1',itemsKey='cn_items_v04',choicesKey='cn_choices_v04',listsKey='cn_named_lists_v1';
-const infoKey='cn_info_mode_v06',preferencesKey='cn_preferences_v1';
+const infoKey='cn_info_mode_v06',preferencesKey='cn_preferences_v1',priceLogKey='cn_price_notebook_v1';
 let profiles=read(profilesKey,[{id:'default',name:'Moj profil'}]);
 const storedProfile=read(activeProfileKey,'default');
 let activeProfile=profiles.find(p=>p.id===storedProfile)?.id||'default';
@@ -659,9 +659,9 @@ function renderStoreNavigation(results){
  }
 }
 function showView(focus=false){
- const view=location.hash==='#cene'?'prices':location.hash==='#listek'?'list':'overview';
+ const view={'#cene':'prices','#listek':'list','#beleznica':'notebook'}[location.hash]||'overview';
  if(view!=='prices'&&offerDialog.open)offerDialog.close();
- for(const panel of ['overview','list','prices']){
+ for(const panel of ['overview','list','prices','notebook']){
    $(panel+'View').hidden=panel!==view;
    const tab=$(panel+'Tab');
    if(panel===view)tab.setAttribute('aria-current','page');
@@ -1120,6 +1120,13 @@ function initReceiptImport(){
    if(accepted.length)render();
  };
 }
+function localNotebookPrices(){
+ const entries=[...receiptHistory,...readProfile(priceLogKey,[])];
+ const history=new Map(entries.map(row=>[
+   JSON.stringify([row.store,normalize(row.name),amount(row.unit),row.date,row.price,Boolean(row.manual)]),row
+ ]));
+ return [...history.values()].sort((a,b)=>b.date.localeCompare(a.date));
+}
 function savePrices(imported){
  const latest=new Map();
  for(const row of [...readProfile(receiptKey,[]),...imported]){
@@ -1127,8 +1134,11 @@ function savePrices(imported){
    if(!latest.has(key)||latest.get(key).date<=row.date)latest.set(key,row);
  }
  const next=[...latest.values()].sort((a,b)=>b.date.localeCompare(a.date));
+ const previous=localNotebookPrices();
+ writeProfile(priceLogKey,[...previous,...imported]);
  writeProfile(receiptKey,next);
  receiptHistory=next;
+ window.dispatchEvent(new CustomEvent('cn-notebook-save',{detail:imported}));
  renderSuggestions();
 }
 function rememberProduct(name){
@@ -1198,6 +1208,7 @@ function switchProfile(id){
  $('manualPriceForm').reset();
  $('manualStatus').textContent='';
  $('profileStatus').textContent='';
+ window.dispatchEvent(new Event('cn-notebook-profile'));
  renderProfiles();
  render();
 }
@@ -1261,6 +1272,7 @@ $('save').onclick=()=>{
  localStorage.setItem('cn_sb_key',key);
  couponRefresh=0;couponInfo={};
  $('configState').textContent='Povezava je shranjena v tem brskalniku.';
+ window.dispatchEvent(new Event('cn-notebook-connection'));
 };
 $('sburl').value=localStorage.getItem('cn_sb_url')||'';
 const savedConnectionKey=localStorage.getItem('cn_sb_key');

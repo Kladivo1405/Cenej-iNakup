@@ -1474,6 +1474,67 @@ async function couponResponse(){
   return new Response(JSON.stringify({stores,checked_at:new Date().toISOString()}),{headers:{...jsonHeaders,"Cache-Control":"no-store"}});
 }
 
+const notebookRetailers:Record<string,string>={Lidl:"lidl",Hofer:"hofer",Spar:"spar","Tuš":"tus",Mercator:"mercator",Eurospin:"eurospin"};
+const retailerNotebookHosts=new Set([
+ "www.lidl.si","www.hofer.si","letaki.hofer.si","www.spar.si","online.spar.si","www.tus.si",
+ "hitrinakup.com","www.mercator.si","mercatoronline.si","www.eurospin.si"
+]);
+function notebookSource(value:unknown){
+ if(typeof value!=="string"||value.length>800)return null;
+ try{
+  const url=new URL(value);
+  if(url.protocol!=="https:"||!retailerNotebookHosts.has(url.hostname)||url.username||url.password||url.port)return null;
+  url.search="";url.hash="";
+  return url.href;
+ }catch{return null;}
+}
+function notebookDate(value:unknown){
+ if(typeof value!=="string")return null;
+ if(/^\d{4}-\d{2}-\d{2}$/.test(value))return value;
+ const epoch=Date.parse(value);
+ return Number.isFinite(epoch)?slovenianDay.format(new Date(epoch)):null;
+}
+function notebookObservations(rows:PriceOffer[]){
+ return rows.flatMap((offer:LidlOffer)=>{
+  const retailer=notebookRetailers[offer.store];
+  const source=notebookSource(offer.source)??notebookSource(offer.url);
+  if(!retailer||!source||!offer.name||!Number.isFinite(offer.price)||offer.price<=0||offer.price>=10000000)return [];
+  const pack=parseQuantity(offer.unit??"");
+  const base={
+   retailer_id:retailer,product_name:offer.name.slice(0,160),brand:offer.brand?.slice(0,100)??null,
+   packaging:(offer.unit??"").slice(0,100),product_variant:(offer.lidl_variant??"").slice(0,100),
+   quantity_value:pack?.amount??null,quantity_unit:pack?.unit??null,
+   product_url:notebookSource(offer.url),source_url:source,checked_at:offer.checked_at,
+   source_kind:/\/l\/sl\/katalog\/|\/c\/|\/letak_|\/katalog\//.test(new URL(source).pathname)?"catalogue":"website",
+   valid_from:notebookDate(offer.available_from),valid_until:notebookDate(offer.available_until??offer.price_valid_until)
+  };
+  const unitPrice=(price:number)=>pack&&price/pack.amount>=0.00005?price/pack.amount:null;
+  const saved=[];
+  if(!offer.lidl_plus_only)saved.push({
+   ...base,price_eur:offer.price,regular_price_eur:offer.regular_price,unit_price_eur:unitPrice(offer.price),
+   price_kind:"public",price_status:offer.available_from?"upcoming":offer.price_status
+  });
+  if(offer.lidl_plus)saved.push({
+   ...base,price_eur:offer.lidl_plus.price,regular_price_eur:offer.lidl_plus.previous_price??null,
+   unit_price_eur:unitPrice(offer.lidl_plus.price),price_kind:"loyalty",price_status:"current",
+   valid_from:notebookDate(offer.lidl_plus.from),valid_until:notebookDate(offer.lidl_plus.until)
+  });
+  return saved;
+ });
+}
+async function storeNotebookOffers(rows:PriceOffer[]){
+ let api:string|undefined,key:string|undefined;
+ try{api=Deno.env.get("SUPABASE_URL");key=Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");}catch{return;}
+ if(!api||!key||!/^https:\/\/[a-z0-9-]+\.supabase\.co\/?$/.test(api))return;
+ const data=notebookObservations(rows);
+ if(!data.length)return;
+ const response=await fetch(api.replace(/\/$/,"")+"/rest/v1/rpc/record_retailer_prices",{
+  method:"POST",headers:{"Content-Type":"application/json",apikey:key,Authorization:"Bearer "+key},
+  body:JSON.stringify({observations:data.slice(0,250)}),signal:AbortSignal.timeout(4500)
+ });
+ if(!response.ok)console.warn("Price notebook write failed",response.status);
+}
+
 async function handleSearch(req:Request){
  if(req.method==="OPTIONS")return new Response("ok",{headers:cors});
  try{
@@ -1575,6 +1636,11 @@ async function handleSearch(req:Request){
       sources[store]="ni podatka: "+String(e).slice(0,150);
     }
   }));
+  const record=storeNotebookOffers([...offers,...alternatives,...upcoming]).catch(error=>
+    console.warn("Price notebook unavailable",error instanceof Error?error.name:"Error"));
+  const runtime=(globalThis as typeof globalThis&{EdgeRuntime?:{waitUntil:(task:Promise<unknown>)=>void}}).EdgeRuntime;
+  if(runtime)runtime.waitUntil(record);
+  else await record;
   const summary={total:offers.length,eligible:offers.filter(x=>x.eligible_for_basket).length,unverified:offers.filter(x=>x.price_status==="unverified").length,expired:offers.filter(x=>x.price_status==="expired").length};
   return new Response(JSON.stringify({query:input,offers,alternatives,upcoming,sources,summary,notice:"Brez dokazljive veljavnosti cene ponudba ostane nepotrjena. Pri mleku brez navedene vrste iščemo trajno mleko. Za sveže mleko dodaj sveže."}),{headers:jsonHeaders});
  }catch(e){return new Response(JSON.stringify({error:String(e)}),{status:400,headers:jsonHeaders});}
