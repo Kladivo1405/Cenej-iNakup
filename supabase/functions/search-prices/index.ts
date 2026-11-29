@@ -95,6 +95,7 @@ function parseQuantity(text:string):{amount:number;unit:"l"|"kg"|"kos"|"list"|"r
 }
 function productType(text:string):string|null {
  const n=norm(text);
+ if(diaperProduct(n))return "diapers";
  if(/\b(cokoladno|kakav|cocoa|chocolate|napitek|drink)\b/.test(n)&&/\bmlek/.test(n))return "chocolate-milk";
  if(/\b(mleko|milk|milch)\b/.test(n))return "milk";
  if(/\bmaslen\w* namaz\b|\bnamaz\b.*\bmasl\w*\b/.test(n))return "butter-spread";
@@ -159,8 +160,22 @@ function searchWords(q:string){
  return norm(q.replace(measuredPackage," "))
    .split(" ").filter(word=>word.length>=3&&/^[a-z]/.test(word)&&!["pak","kos","kom"].includes(word));
 }
+function diaperProduct(text:string){
+ const n=norm(text);
+ return /\b(?:plenice|plenicke|diapers|nappies)\b/.test(n)&&
+   !/\b(?:robcki|podloge|torba|kos za plenice|vrecke za plenice)\b/.test(n);
+}
+function diaperUse(text:string){
+ const n=norm(text);
+ if(/\b(?:odrasl\w*|inkontinen\w*)\b/.test(n))return "adult";
+ if(/\b(?:kopaln\w*|plavaln\w*|swim\w*|za plavanje|little swimmers)\b/.test(n))return "swim";
+ if(/\b(?:pralne|vecnamenske|za veckratno uporabo)\b/.test(n))return "reusable";
+ return "baby";
+}
 function diaperSize(text:string){
- return norm(text).match(/\b(?:velikost|vel|size|maxi|junior|midi|s)\s*(\d{1,2})\b|\bs(\d{1,2})\b/)?.slice(1).find(Boolean)??null;
+ const work=norm(text.replace(/\+/g," plus "));
+ const size=work.match(/\b(?:velikost(?:i)?|vel|size|stevilka|st|maxi|junior|midi|s)\s*(\d{1,2})(?:\s+(plus))?\b|\bs(\d{1,2})(?:\s+(plus))?\b/);
+ return size?(size[1]??size[3])+((size[2]||size[4])?"+":""):null;
 }
 function eggSize(text:string){return text.match(/\b(?:XL|[SML])\b/i)?.[0].toUpperCase()??null;}
 function rearing(text:string){return norm(text).match(/\b(hlevska|prosta|talna|ekoloska|baterijska)\b/)?.[0]??null;}
@@ -170,6 +185,19 @@ function greekYogurt(text:string){
 }
 function greekYogurtTerms(q:string){
  return searchWords(q).filter(word=>!["grski","grskem","nacin","greek","jogurt","jogurta"].includes(word));
+}
+function hazelnutSpreadQuery(query:string){
+ return searchWords(query).join(" ")==="lesnikov namaz";
+}
+function nutellaQuery(query:string){
+ return /^(?:ferrero )?nutella(?: ferrero)?$/.test(searchWords(query).join(" "));
+}
+function hazelnutSpread(name:string,brand=""){
+ const title=norm(name);
+ const product=norm(name+" "+brand);
+ if(/\b(?:sladoled\w*|keks\w*|piskot\w*|biskvit\w*|rogljic\w*|vaflj\w*|bonbon\w*|dariln\w*)\b/.test(title))return false;
+ return /^(?:ferrero )?nutella(?: ferrero)?$/.test(searchWords(name).join(" "))||
+   /\bnamaz\w*\b/.test(title)&&/\b(?:lesnik\w*|nutoka|choco nussa|nocciolata|nutella)\b/.test(product);
 }
 function queryMatches(q:string,name:string,description="",weight="",brand=""):boolean {
  const title=norm(name);const combined=name+' '+description;
@@ -186,7 +214,10 @@ function queryMatches(q:string,name:string,description="",weight="",brand=""):bo
  if(qt==="poli"&&poliForm(q)&&poliForm(name)!==poliForm(q))return false;
  if(qt==="laundry"&&detergentForm(q)&&detergentForm(name,weight||description)!==detergentForm(q))return false;
  if(qt==="eggs"&&((eggSize(q)&&eggSize(name)!==eggSize(q))||(rearing(q)&&rearing(combined)!==rearing(q))))return false;
- if(/\bplenice\b/.test(norm(q))&&diaperSize(q)&&diaperSize(name)!==diaperSize(q))return false;
+ if(qt==="diapers"){
+   const size=requestedDiaperSize(q);
+   if(diaperUse(q)!==diaperUse(name)||size&&requestedDiaperSize(combined)!==size)return false;
+ }
  if(qt==="milk"){
    if(/\balpsko\b/.test(norm(q))&&!/\balpsko\b/.test(norm(name+" "+brand)))return false;
    const a=attributes(q),b=attributes(combined);
@@ -200,6 +231,14 @@ function queryMatches(q:string,name:string,description="",weight="",brand=""):bo
  const requested=parseQuantity(q);
  const actual=packageQuantity(name,weight,description);
  if(requested&&!sameQuantity(requested,actual))return false;
+ if(hazelnutSpreadQuery(q))return hazelnutSpread(name,brand);
+ if(nutellaQuery(q)&&!hazelnutSpread(name,brand))return false;
+ if(qt==="diapers"){
+   const words=new Set(norm(combined+" "+brand).split(" "));
+   return searchWords(q.replace(/\b(?:velikost(?:i)?|vel|size|številka|št\.?)\s*\d{1,2}\b(?:\s*(?:\+|plus\b))?/gi," "))
+     .filter(word=>!["plenice","plenicke","diapers","nappies"].includes(word))
+     .every(word=>words.has(word));
+ }
  if(!qt||["eggs","poli","beer","laundry","butter","butter-spread","nut-butter"].includes(qt)){
    const terms=/\bplenice\b/.test(norm(q))&&diaperSize(q)?q.replace(/\b(?:velikost|vel|size|maxi|junior|midi|s)\s*\d{1,2}\b|\bs\d{1,2}\b/gi," "):q;
    const categoryWords:Record<string,RegExp>={
@@ -259,7 +298,7 @@ function applyBasketEligibility(offer:any,query:string,description=""){
   const requested=parseQuantity(query);
   const matchingPack=Boolean(requested&&sameQuantity(requested,parseQuantity(offer.unit)));
   const needsDiaperSize=(offer.store==="Lidl"||offer.store==="Hofer")&&
-    /\bplenice\b/.test(norm(offer.name))&&!requestedDiaperSize(query);
+    productType(offer.name)==="diapers"&&!requestedDiaperSize(query);
   const verifiedRetailerPrice=offer.store==="Lidl"&&offer.lidl_catalogue_match===true||
     offer.store==="Hofer"&&offer.hofer_regular_price===true;
   const catalogueMatch=verifiedRetailerPrice&&(!requested||matchingPack);
@@ -593,13 +632,14 @@ const lidlProductAliases=[
 ];
 function lidlAlias(query:string){return lidlProductAliases.find(rule=>rule.words.test(norm(query)));}
 function requestedDiaperSize(query:string){
-  if(!/\bplenice\b/.test(norm(query)))return null;
-  return diaperSize(query)??norm(query.replace(measuredPackage," ")).match(/ ([1-8])$/)?.[1]??null;
+  if(!diaperProduct(query))return null;
+  const explicit=diaperSize(query);
+  const bare=norm(withoutPackaging(query).replace(/\+/g," plus "))
+    .match(/ ([0-9])(?: (plus))?(?: (?:premi\w*|active|baby|care|pants|maxi|midi|mini|junior))*$/);
+  return explicit??(bare?bare[1]+(bare[2]?"+":""):null);
 }
 function lidlProductMatches(query:string,name:string,details:string,weight:string,brand:string,category?:string){
   if(wineWords(query))return lidlWineMatch(query,name,details,category,brand);
-  const diaper=requestedDiaperSize(query);
-  if(diaper&&diaperSize(name)!==diaper)return false;
   const rule=lidlAlias(query);
   if(!rule)return queryMatches(query,name,details,weight,brand);
   const title=norm(name);
@@ -613,8 +653,9 @@ function lidlCategories(q:string){
   const alias=lidlAlias(q);
   if(alias)return alias.categories;
   if(productType(q)==="laundry")return ["/h/ciscenje-gospodinjstev/h10067527","/h/pranje-in-likanje/h10067528"];
-  if(/\bplenice\b/.test(norm(q)))return ["/h/dojencki-in-otroci/h10096283","/h/higiena-za-zenske-in-dojencke/h10096280"];
+  if(productType(q)==="diapers")return ["/h/dojencki-in-otroci/h10096283","/h/higiena-za-zenske-in-dojencke/h10096280"];
   if(/\b(nutella|lesnikov namaz)\b/.test(norm(q)))return ["/h/kosmici-in-namazi/h10096153"];
+  if(/\bjogurt\b/.test(norm(q)))return ["/h/jogurt/h10096076","/h/mlecni-izdelki-in-jajca/h10095761"];
   const category=CATEGORY_PAGES.find(entry=>entry.words.test(norm(q)))?.lidl;
   return category?[category]:[];
 }
@@ -701,13 +742,11 @@ function lidlGridOffers(html:string,url:string,q?:string,upcoming=false,now=Date
     const weight=publicPrice===null?plus!.weight:rolls??regularWeight;
     const brand=brandName(p.brand)??(path==="/p/toaletni-papir/p11258202"&&rolls==="24 rol"?"Violeta":null);
     const name=productType(p.fullTitle)==="milk"?milkDisplayName(p.fullTitle,details):p.fullTitle;
-    const size=/\bplenice\b/.test(norm(name))?norm(accessibility+" "+details).match(/\bvelikost(?:i)? ([1-8])\b/)?.[1]:null;
+    const size=diaperProduct(name)?diaperSize(accessibility+" "+details):null;
     const variant=size?"Velikost "+size:/\bkrema za roke\b/.test(norm(p.fullTitle))?details||undefined:undefined;
     const quantity=packageQuantity(name,weight);
     const matches=!q||lidlProductMatches(q,[name,variant].filter(Boolean).join(" "),
       details+" "+accessibility,weight,brand??"",p.keyfacts?.wonCategoryPrimary);
-    if(q&&/\bnutella\b/.test(norm(q))&&!/\b(?:sladoled|keks\w*|piskot\w*|biskvit\w*|rogljic\w*)\b/.test(norm(q))&&
-      /\b(?:sladoled|keks\w*|piskot\w*|biskvit\w*|rogljic\w*)\b/.test(norm(name)))continue;
     if(!matches||requested&&!sameQuantity(requested,quantity))continue;
     if(p.multipack===true&&(!quantity||quantity.count===1))continue;
     const publicEnds=ends!==null&&Number.isFinite(regionEnds)?Math.min(ends,regionEnds):ends;
@@ -821,7 +860,7 @@ async function searchCatalogDetails(store:"Lidl"|"Hofer",q:string){
     const isHofer=store==="Hofer";
     const visibleUnit=isHofer?plainText(html.match(/data-test="product-details__unit-of-measurement"[^>]*>([^<]*)/i)?.[1]??"").split("(")[0]:"";
     const weight=isHofer?[description,visibleUnit].filter(Boolean).join(" "):"";
-    const size=isHofer&&/\bplenice\b/.test(norm(p.name))?diaperSize(description):null;
+    const size=isHofer&&diaperProduct(p.name)?diaperSize(description):null;
     const name=size?p.name+" – velikost "+size:isHofer&&productType(q)==="milk"?milkDisplayName(p.name,description):p.name;
     if(isHofer&&requestedDiaperSize(q)&&requestedDiaperSize(q)!==size)return null;
     if(!queryMatches(q,name,description,weight,brand??""))return null;
@@ -1021,12 +1060,21 @@ function discoveryTerms(q:string){
     return [...label,...laundryTerms(q)];
   }
   if(kind==="eggs")return ["jajca"];
+  if(kind==="diapers")return ["plenice"];
+  if(hazelnutSpreadQuery(q))return ["lešnikov","namaz"];
   return searchWords(q);
 }
 function candidateRank(path:string,q:string,terms:string[],target=parseQuantity(q)){
   const slug=norm(path.split("/").pop()??"");
   const words=new Set(slug.split(" "));
   const hits=terms.filter(word=>words.has(norm(word))).length;
+  if(hazelnutSpreadQuery(q))return hazelnutSpread(slug)?3:hits;
+  if(productType(q)==="diapers"){
+    if(!diaperProduct(slug))return 0;
+    const expected=requestedDiaperSize(q),observed=diaperSize(slug);
+    if(expected&&observed&&expected!==observed)return 0;
+    return 1+Number(Boolean(expected&&observed===expected))*5+searchWords(q).filter(word=>words.has(word)).length;
+  }
   if(productType(q)==="laundry"){
     if(productType(slug)!=="laundry")return 0;
     const form=detergentForm(q),observed=detergentForm(slug);
@@ -1086,7 +1134,7 @@ async function searchRetailer(store:"Spar"|"Mercator",q:string,target=parseQuant
   if(failures&&!out.length)throw new Error(store+": neuspešen dostop do strani izdelkov ("+failures+")");
   return out;
 }
-function substitutionFor(query:string):{query:string;reason:string;rank:(offer:any)=>number}|null {
+function substitutionFor(query:string):Substitution|null {
  const type=productType(query);
  const quantity=parseQuantity(query);
  if(type==="milk"&&quantity&&milkType(query,"uht")){
@@ -1100,36 +1148,58 @@ function substitutionFor(query:string):{query:string;reason:string;rank:(offer:a
      }};
    }
  }
- const normalized=norm(query);
- const brandPatterns=[
-   {valid:/\bplenice\b/.test(normalized)&&!!diaperSize(query),pattern:/\b(pampers|lupilu|mamia|violeta)\b/i},
-   {valid:type==="eggs"&&!!eggSize(query)&&quantity?.unit==="kos",pattern:/\b(jata|agragold)\b/i},
-   {valid:/\bkava\b/.test(normalized)&&/\b(mleta|zrnju|instant)\b/.test(normalized)&&quantity?.unit==="kg",pattern:/\b(barcaffe|barcaff[eé]|lavazza|jacobs|dallmayr|franck)\b/i},
+ return null;
+}
+
+type Substitution={query:string;reason:string;rank:(offer:any)=>number};
+function brandSubstitution(query:string):Substitution|null{
+ const kind=productType(query);
+ const rules=[
+   {valid:kind==="diapers",brand:/\b(pampers|lupilu|mamia|violeta|babylove|bella happy|toujours)\b/i},
+   {valid:kind==="eggs",brand:/\b(jata|agragold)\b/i},
+   {valid:kind==="laundry",brand:/\b(ariel|persil|tandil|formil|frosch|denkmit|faks|duel|perwoll)\b/i},
+   {valid:kind==="milk"||kind==="butter"||/\bjogurt\b/.test(norm(query)),
+     brand:/\b(lyttos|pilos|milfina|zbregov|dukat|president|pomursko|alpsko|mu)\b/i},
+   {valid:/\bkava\b/.test(norm(query))&&/\b(mleta|zrnju|instant)\b/.test(norm(query)),
+     brand:/\b(barcaff[eéè]|lavazza|jacobs|dallmayr|franck|bellarom|barissimo)\b/i},
+   {valid:!!lidlAlias(query),brand:/\b(floralys|kokett|violeta|sensodyne|colgate|dentalux|subrina|nivea)\b/i},
  ];
- for(const rule of brandPatterns){
-   if(!rule.valid)continue;
-   const brand=query.match(rule.pattern)?.[0];
-   if(!brand)continue;
-   return {query:query.replace(brand," ").trim(),reason:"Druga znamka",rank:offer=>
-     new RegExp("\\b"+norm(brand)+"\\b").test(norm(offer.name+" "+(offer.brand??"")))?Infinity:0};
+ const rule=rules.find(row=>row.valid&&row.brand.test(query));
+ const brand=rule?.brand.exec(query)?.[0];
+ if(!brand)return null;
+ let relaxed=withoutPackaging(query.replace(brand," "));
+ if(kind==="diapers"){
+   relaxed=relaxed.replace(/\b(?:premium care|active baby|baby dry|premium)\b/gi," ").replace(/\s+/g," ").trim();
+ }
+ if(!relaxed||!discoveryTerms(relaxed).length)return null;
+ const expected=parseQuantity(query);
+ if(expected&&expected.amount<=0)return null;
+ const matchesBrand=new RegExp("\\b"+norm(brand)+"\\b");
+ return {query:relaxed,reason:"Druga znamka",rank:offer=>{
+   if(matchesBrand.test(norm(offer.name+" "+(offer.brand??""))))return Infinity;
+   const actual=parseQuantity(offer.unit);
+   if(expected&&(!actual||actual.unit!==expected.unit))return Infinity;
+   return 0.3+(expected&&actual?Math.min(0.45,Math.abs(actual.amount-expected.amount)/expected.amount):0);
+ }};
+}
+
+function productSubstitution(query:string):Substitution|null{
+ if(nutellaQuery(query))return {
+   query:"Lešnikov namaz",reason:"Čokoladno-lešnikov namaz druge znamke",
+   rank:offer=>hazelnutSpread(offer.name,offer.brand)&&!/\bnutella\b/.test(norm(offer.name+" "+(offer.brand??"")))?0.45:Infinity
+ };
+ return null;
+}
+
+function hoferSubstitution(query:string):Substitution|null{
+ if(productType(query)==="poli"&&poliForm(query)==="sliced"){
+   return {query:"Piščančje prsi",reason:"Piščančji narezek druge znamke",
+     rank:offer=>offer.url===SOURCES.hofer.base+"/izdelek/no-brand-piscancje-prsi-000000000000310835"?0.45:Infinity};
  }
  return null;
 }
 
-function hoferSubstitution(query:string):NonNullable<ReturnType<typeof packageSubstitution>>|null{
-  const words=searchWords(query);
-  if(words.join(" ")==="nutella"||words.join(" ")==="ferrero nutella"||words.join(" ")==="nutella ferrero"){
-    return {query:"Duo namaz Nutoka",reason:"Čokoladno-lešnikov namaz druge znamke",
-      rank:offer=>norm(offer.name)==="duo namaz"&&norm(offer.brand)==="nutoka"?0.45:Infinity};
-  }
-  if(productType(query)==="poli"&&poliForm(query)==="sliced"){
-    return {query:"Piščančje prsi",reason:"Piščančji narezek druge znamke",
-      rank:offer=>offer.url===SOURCES.hofer.base+"/izdelek/no-brand-piscancje-prsi-000000000000310835"?0.45:Infinity};
-  }
-  return null;
-}
-
-function hoferLaundryAlternative(query:string):NonNullable<ReturnType<typeof packageSubstitution>>|null{
+function hoferLaundryAlternative(query:string):Substitution|null{
   if(productType(query)!=="laundry"||!detergentForm(query))return null;
   return {query:["Detergent za pranje perila",...laundryTerms(query)].join(" "),
     reason:"Detergent za perilo – oblika ni navedena",
@@ -1161,11 +1231,14 @@ function laundrySubstitutions(query:string){
    rank:(offer:any)=>(offer.detergent_form??detergentForm(offer.name,offer.unit??""))===rule.form?0.45:Infinity
  }));
 }
-function packageSubstitution(query:string){
- const target=parseQuantity(query);
- if(!target)return null;
- const relaxed=query.replace(/\b\d+(?:[,.]\d+)?\s*(?:kg|g|ml|cl|dl|l)\s*[x×]\s*\d+\b|\b\d+\s*(?:pieces\b|\/\s*1\b)/i," ")
+function withoutPackaging(query:string){
+ return query.replace(/\b\d+(?:[,.]\d+)?\s*(?:kg|g|ml|cl|dl|l)\s*[x×]\s*\d+\b|\b\d+\s*(?:pieces\b|\/\s*1\b)/i," ")
    .replace(measuredPackage," ").replace(/\s+/g," ").trim();
+}
+function packageSubstitution(query:string):Substitution|null{
+ const target=parseQuantity(query);
+ if(!target||target.amount<=0)return null;
+ const relaxed=withoutPackaging(query);
  if(relaxed===query||!discoveryTerms(relaxed).length)return null;
  const eggs=productType(query)==="eggs";
  return {query:relaxed,reason:"Druga velikost pakiranja",rank:(offer:any)=>{
@@ -1173,8 +1246,7 @@ function packageSubstitution(query:string){
    if(!size||size.unit!==target.unit||sameQuantity(target,size))return Infinity;
    if(eggs&&/\b(?:testenine|rezanci|namaz|sendvic|pecivo)\b/.test(norm(offer.name)))return Infinity;
    const difference=Math.abs(size.amount-target.amount)/target.amount;
-   if(!eggs&&difference>0.35&&!(offer.store==="Lidl"&&(lidlAlias(query)||offer.substitution_reason)))return Infinity;
-   return difference+(size.count!==target.count?0.1:0);
+   return Math.min(0.85,difference+(size.count!==target.count?0.1:0));
  }};
 }
 function batterySubstitution(query:string){
@@ -1388,21 +1460,28 @@ async function handleSearch(req:Request){
   const upcoming:any[]=[];
   const sources:Record<string,string>={};
   const substitute=substitutionFor(q),packaging=packageSubstitution(q),battery=batterySubstitution(q);
+  const branded=brandSubstitution(q),product=productSubstitution(q);
   const jobs=[["Tuš",searchTus],["Eurospin",searchEurospin],["Lidl",(term:string)=>searchSitemap("Lidl",term)],["Hofer",(term:string)=>searchSitemap("Hofer",term)],["Spar",(term:string)=>searchRetailer("Spar",term)],["Mercator",(term:string)=>searchRetailer("Mercator",term)]] as const;
   await Promise.all(jobs.map(async ([store,search])=>{
     try{
       if(store==="Mercator"&&productType(q)==="laundry"){
-        const catalog=await searchMercatorLaundry(q).catch(()=>null);
-        if(catalog?.length){
+        const [catalog,wider]=await Promise.all([
+          searchMercatorLaundry(q).catch(()=>[]),
+          branded?searchMercatorLaundry(branded.query).catch(()=>[]):Promise.resolve([])
+        ]);
+        if(catalog.length||wider.length){
+          const seen=new Set(catalog.map(offer=>offer.url));
           for(const offer of catalog){
             if(queryMatches(q,offer.name,"",offer.unit??"",offer.brand??""))offers.push(applyBasketEligibility(offer,q));
             else alternatives.push(laundrySubstitute(q,offer));
           }
-          sources[store]=catalog.length+" ponudb iz spletnega iskanja";
+          const otherBrands=branded?wider.filter(offer=>!seen.has(offer.url)&&Number.isFinite(branded.rank(offer))):[];
+          alternatives.push(...otherBrands.map(offer=>({...laundrySubstitute(q,offer),substitution_reason:"Druga znamka"})));
+          sources[store]=(catalog.length+otherBrands.length)+" ponudb iz spletnega iskanja";
           return;
         }
       }
-      const findAlternatives=async(rule:NonNullable<ReturnType<typeof packageSubstitution>>)=>{
+      const findAlternatives=async(rule:Substitution)=>{
         const result=(store==="Spar"||store==="Mercator")&&greekYogurt(q)
           ?await searchRetailer(store,rule.query,parseQuantity(q)):await search(rule.query);
         return result.flatMap(offer=>{
@@ -1412,8 +1491,10 @@ async function handleSearch(req:Request){
         });
       };
       const hoferLaundry=store==="Hofer"?hoferLaundryAlternative(q):null;
-      const alternative=store==="Hofer"?hoferSubstitution(q)??substitute:substitute;
-      const similarSearch=Promise.allSettled([packaging,typeSubstitution(q),...laundrySubstitutions(q),hoferLaundry,store==="Tuš"?battery:null]
+      const similarSearch=Promise.allSettled([
+        packaging,branded,product,typeSubstitution(q),...laundrySubstitutions(q),hoferLaundry,
+        store==="Hofer"?hoferSubstitution(q):null,store==="Tuš"?battery:null
+      ]
         .filter(rule=>rule!==null).map(findAlternatives));
       const [current]=await Promise.allSettled([search(q)]);
       const rows:PriceOffer[]=current.status==="fulfilled"?current.value.filter(row=>row.price_status!=="expired"):[];
@@ -1423,7 +1504,7 @@ async function handleSearch(req:Request){
       const exact=matches.filter(row=>!row.coupon_condition);
       const [internal,other]=await Promise.all([
         similarSearch,
-        Promise.allSettled(!exact.length&&alternative?[findAlternatives(alternative)]:[]),
+        Promise.allSettled(!exact.length&&substitute?[findAlternatives(substitute)]:[]),
       ]);
       const alternativesById=new Map<string,any>();
       const identity=(offer:any)=>offer.url+"|"+norm(offer.name)+"|"+(offer.unit??"");
@@ -1439,21 +1520,21 @@ async function handleSearch(req:Request){
         const previous=alternativesById.get(key);
         if(!previous||previous.rank>entry.rank)alternativesById.set(key,entry);
       }
-      const similar=[...alternativesById.values()].sort((a,b)=>a.rank-b.rank||a.offer.price-b.offer.price).slice(0,productType(q)==="laundry"?16:8);
+      const similar=[...alternativesById.values()].sort((a,b)=>a.rank-b.rank||a.offer.price-b.offer.price).slice(0,16);
       alternatives.push(...similar.map(({offer,rank,reason})=>({
         ...offer,eligible_for_basket:false,substitution_reason:reason,match_score:Math.round(Math.max(30,Math.min(95,100-rank*100)))
       })));
       const similarCount=similar.length;
-      if(productType(q)==="laundry"&&current.status==="fulfilled"){
-        sources[store]=rows.length+" ujemanj · "+similarCount+" podobnih ponudb";
+      if(current.status==="fulfilled"&&(similarCount||productType(q)==="laundry")){
+        sources[store]=matches.length+" ujemanj · "+similarCount+" podobnih ponudb";
       }
       if(exact.length)return;
       if(store==="Lidl"&&!similarCount){
         try{
           const exact=await searchLidlListings(q,true);
           if(exact.length)upcoming.push(...exact.slice(0,3));
-          else if(substitute||packaging){
-            const rule=substitute??packaging!;
+          else if(branded||product||substitute||packaging){
+            const rule=(branded??product??substitute??packaging)!;
             const similar=(await searchLidlListings(rule.query,true))
               .filter(offer=>Number.isFinite(rule.rank(offer)))
               .sort((a,b)=>rule.rank(a)-rule.rank(b));
