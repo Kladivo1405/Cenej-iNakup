@@ -1535,12 +1535,76 @@ async function storeNotebookOffers(rows:PriceOffer[]){
  if(!response.ok)console.warn("Price notebook write failed",response.status);
 }
 
+type NotebookPrice={product_name:string;brand:string|null;packaging:string;price_eur:number;
+ price_kind:string;price_status:string;valid_from:string|null;valid_until:string|null;
+ recorded_at:string;source_url:string|null};
+
+async function hoferNotebookResponse(input:unknown){
+ if(!Array.isArray(input)||input.length>20||input.some(query=>typeof query!=="string"||query.length<2||query.length>100)){
+  return new Response(JSON.stringify({error:"Neveljavni iskalni nizi."}),{status:400,headers:jsonHeaders});
+ }
+ const api=Deno.env.get("SUPABASE_URL"),key=Deno.env.get("SUPABASE_ANON_KEY");
+ if(!api||!key||!/^https:\/\/[a-z0-9-]+\.supabase\.co\/?$/.test(api)){
+  return new Response(JSON.stringify({error:"Beležnica ni na voljo."}),{status:503,headers:jsonHeaders});
+ }
+ const endpoint=api.replace(/\/$/,"")+"/rest/v1/rpc/retailer_notebook_list";
+ const headers={"Content-Type":"application/json",apikey:key,Authorization:"Bearer "+key};
+ const today=slovenianDay.format(new Date());
+ const lookups=new Map<string,Promise<NotebookPrice[]>>();
+ function lookup(term:string){
+  const search=norm(term);
+  if(!search)return Promise.resolve([]);
+  const existing=lookups.get(search);
+  if(existing)return existing;
+  const request=fetch(endpoint,{
+   method:"POST",headers,
+   body:JSON.stringify({p_retailer:"hofer",p_search:search}),signal:AbortSignal.timeout(4500)
+  }).then(async response=>{
+   if(!response.ok)throw new Error("Notebook lookup failed: "+response.status);
+   return await response.json() as NotebookPrice[];
+  });
+  lookups.set(search,request);
+  return request;
+ }
+ function toOffer(row:NotebookPrice,query:string,rule:Substitution|null){
+  if(row.price_kind!=="public"||!["current","unverified"].includes(row.price_status)||
+     (row.valid_from&&row.valid_from>today)||(row.valid_until&&row.valid_until<today))return [];
+  const url=notebookSource(row.source_url);
+  if(!url||!notebookDate(row.recorded_at))return [];
+  const offer=makeOffer({store:"Hofer",name:row.product_name,brand:row.brand,weight:row.packaging,price:row.price_eur,url});
+  if(!offer||!queryMatches(rule?.query??query,offer.name,"",offer.unit??"",offer.brand??""))return [];
+  if(rule&&!Number.isFinite(rule.rank(offer)))return [];
+  return [{...offer,checked_at:row.recorded_at,lastKnown:true,
+   lastKnownForBasket:!rule&&row.price_status==="current"&&!row.valid_from&&!row.valid_until&&
+     (productType(query)!=="diapers"||Boolean(requestedDiaperSize(query))),
+   ...(rule?{substitution_reason:rule.reason}:{})}];
+ }
+ const results=await Promise.all([...new Set(input as string[])].map(async query=>{
+  const q=query.replace(/\bpračni(?=\s+praš)/gi,"pralni");
+  const searches=[{term:discoveryTerms(q)[0]??"",rule:null as Substitution|null}];
+  for(const rule of [hoferSubstitution(q),hoferLaundryAlternative(q),productSubstitution(q),brandSubstitution(q),packageSubstitution(q)]){
+   if(!rule)continue;
+   if(nutellaQuery(q)&&hazelnutSpreadQuery(rule.query))searches.push({term:"nutoka",rule},{term:"namaz",rule});
+   else searches.push({term:discoveryTerms(rule.query)[0]??"",rule});
+  }
+  const matches=await Promise.all(searches.map(async ({term,rule})=>(await lookup(term)).flatMap(row=>toOffer(row,q,rule))));
+  const offers=new Map<string,(typeof matches)[number][number]>();
+  for(const offer of matches.flat()){
+   const id=offer.url+"|"+offer.name+"|"+offer.unit;
+   if(!offers.has(id))offers.set(id,offer);
+  }
+  return {query,offers:[...offers.values()].slice(0,16)};
+ }));
+ return new Response(JSON.stringify({results}),{headers:{...jsonHeaders,"Cache-Control":"no-store"}});
+}
+
 async function handleSearch(req:Request){
  if(req.method==="OPTIONS")return new Response("ok",{headers:cors});
  try{
   if(req.method!=="POST")return new Response(JSON.stringify({error:"POST required"}),{status:405,headers:jsonHeaders});
   const body=await req.json();
   if(body.action==="coupons")return await couponResponse();
+  if(body.action==="hofer-notebook")return await hoferNotebookResponse(body.queries);
   const input=String(body.query||"").trim();
   if(input.length<2||input.length>100)throw new Error("Vnesi iskalni niz med 2 in 100 znaki.");
   const corrected=input.replace(/\bpračni(?=\s+praš)/gi,"pralni");

@@ -29,7 +29,8 @@ let listState=loadListState();
 const activeList=()=>listState.lists.find(list=>list.id===listState.activeId)||listState.lists[0];
 let includeUnverified=readProfile(infoKey,false),items=activeList().items,choices=readProfile(choicesKey,{});
 const pendingItems=()=>items.filter(item=>!item.bought);
-let offers={},alternatives={},upcoming={},sources={},failures={},busy=false;
+let offers={},alternatives={},upcoming={},sources={},sourcesByItem={},failures={},busy=false;
+let hoferNotebook=new Map(),hoferNotebookRequest=null;
 const persist=()=>{
  activeList().items=items;
  writeProfile(listsKey,listState);
@@ -85,9 +86,12 @@ function canUsePrice(o){return !o.lidl_plus_only&&!o.coupon_condition&&(o.eligib
 function alternativesFor(item,store){
  return (alternatives[item.id]||[]).filter(o=>storeOf(o)===store&&numericPrice(o)!==null);
 }
+function hoferNotebookRows(item,store){
+ return store==='Hofer'?hoferNotebook.get(item.name)||[]:[];
+}
 function offerRows(item,store){
  const byId=new Map();
- for(const offer of [...candidates(item,store),...alternativesFor(item,store)]){
+ for(const offer of [...candidates(item,store),...alternativesFor(item,store),...hoferNotebookRows(item,store)]){
    const id=offerId(offer);
    if(!byId.has(id)&&(hasCurrentPublicPrice(offer)||activeLidlPlus(offer)))byId.set(id,offer);
  }
@@ -210,7 +214,8 @@ function openOfferPicker(item,store,rows,origin){
        if(av!==bv)return av-bv;
      }
      if(sort.value==='price')return numericPrice(aPrice)-numericPrice(bPrice);
-     return Number(offerPromotion(b)||Boolean(activeLidlPlus(b)))-Number(offerPromotion(a)||Boolean(activeLidlPlus(a)))||
+     return Number(Boolean(a.lastKnown))-Number(Boolean(b.lastKnown))||
+       Number(offerPromotion(b)||Boolean(activeLidlPlus(b)))-Number(offerPromotion(a)||Boolean(activeLidlPlus(a)))||
        (b.match_score??100)-(a.match_score??100)||numericPrice(aPrice)-numericPrice(bPrice);
    }
    for(const [title,group] of [
@@ -301,7 +306,9 @@ function productCard(item,store,offer,current){
    info.append(standard);
  }
  const reason=offer.substitution_reason||(!isComparable(item,offer)?'Drugačno ali neznano pakiranje':'');
- const hints=[reason===title?'':reason,effective?.price_status==='unverified'?'Nepotrjena cena':'',offer.promotion_note||'',offer.coupon_condition||''].filter(Boolean);
+ const record=offer.lastKnown?'Zadnja znana cena · '+new Date(offer.checked_at).toLocaleDateString('sl-SI'):
+   effective?.price_status==='unverified'?'Nepotrjena cena':'';
+ const hints=[reason===title?'':reason,record,offer.promotion_note||'',offer.coupon_condition||''].filter(Boolean);
  if(hints.length){
    const detail=document.createElement('small');
    detail.className='offer-note';
@@ -452,7 +459,8 @@ function selected(item,store){
  const id=useLidlPlus?wanted.slice(lidlPlusChoice.length):wanted;
  const chosen=id&&offerRows(item,store).find(o=>offerId(o)===id||legacyOfferId(o)===id||previousOfferId(o)===id);
  const preferred=genericBeer(item)&&choices.beerBrand?exact.find(o=>beerBrand(o)===choices.beerBrand):null;
- return (useLidlPlus?offerForQuantity(chosen,item,true):null)||offerForQuantity(chosen,item)||preferred||exact[0]||includedReceiptPrice(item,store);
+ const saved=hoferNotebookRows(item,store).find(o=>o.lastKnownForBasket&&isComparable(item,o));
+ return (useLidlPlus?offerForQuantity(chosen,item,true):null)||offerForQuantity(chosen,item)||preferred||exact[0]||includedReceiptPrice(item,store)||saved;
 }
 function includedReceiptPrice(item,store){
  const row=receiptPrice(item,store);
@@ -642,7 +650,7 @@ function renderStoreNavigation(results){
    total.className='store-total';
    total.textContent=pendingItems().length>result.missing.length?money(result.total):'—';
    const coverage=document.createElement('small');
-   coverage.textContent=!pendingItems().length?'Ni preostalih izdelkov':result.missing.length?result.missing.length+' brez cene':'Vse cene najdene';
+   coverage.textContent=!pendingItems().length?'Ni preostalih izdelkov':result.missing.length?(busy?'Preverjam cene …':result.missing.length+' brez cene'):'Vse cene najdene';
    button.append(mark,document.createTextNode(result.store),total,coverage);
    if(result.coupons.length){
      const note=document.createElement('small');
@@ -668,7 +676,10 @@ function showView(focus=false){
    else tab.removeAttribute('aria-current');
  }
  $('overviewTools').hidden=view!=='overview';
- if(view==='prices')void refreshCoupons();
+ if(view==='prices'){
+   void refreshCoupons();
+   void refreshHoferNotebook();
+ }
  if(location.hash==='#nastavitve'){
    $('connectionSettings').open=true;
    if(focus)$('sburl').focus();
@@ -689,7 +700,7 @@ function openList(id){
  if(busy)return;
  listState.activeId=id;
  items=activeList().items;
- offers={};alternatives={};upcoming={};sources={};failures={};
+ offers={};alternatives={};upcoming={};sources={};sourcesByItem={};failures={};
  for(const store of STORES)delete couponSelections[store];
  openStore=null;
  $('progress').textContent='';
@@ -789,9 +800,14 @@ function renderStoreProduct(item,store){
      </div>
    </div>`;
  }else{
-   const message=failures[item.id]?'Iskanje ni uspelo':rows.length?'Izberi eno od ponudb':'Ni potrjene primerljive ponudbe';
+   const searched=Object.hasOwn(offers,item.id);
+   const looking=busy&&!searched;
+   const message=rows.length?'Izberi eno od ponudb':looking?'Iskanje še poteka …':
+     failures[item.id]?'Iskanje ni uspelo':!searched?'Cene še niso bile preverjene':
+     sourcesByItem[item.id]?.[store]?.startsWith('ni podatka:')?'Cen trgovine trenutno ni bilo mogoče preveriti':
+     'Ni potrjene primerljive ponudbe';
    line.innerHTML=`<div class="row"><div><b>${esc(item.name)}</b><br><small>${message}</small></div>
-     ${rows.length?'':'<span class="warn">Ni cene</span>'}</div>`;
+     ${rows.length||looking||!searched?'':'<span class="warn">Ni cene</span>'}</div>`;
    if(receipt)renderReceiptPrice(receipt,line);
  }
  if(store==='Lidl')renderLidlPromotion(item,line,offer,rows);
@@ -817,6 +833,8 @@ function render(){
  $('clear').disabled=!items.length;
  $('refresh').disabled=busy||!pending.length;
  $('refresh').textContent=pending.length===items.length?'Poišči cene':'Poišči cene za preostale';
+ $('refreshPrices').disabled=busy||!pending.length;
+ $('refreshPrices').textContent=busy?'Preverjam cene …':'Poišči cene';
  const list=$('list');
  list.replaceChildren();
  if(!items.length)list.innerHTML='<p class="muted">Dodaj prvi izdelek.</p>';
@@ -853,9 +871,80 @@ manualButton.onclick=()=>{
 };
 card.append(manualButton);
 const bottom=document.createElement('div');bottom.className='total row';bottom.innerHTML=`<span>${r.missing.length?'Delni seštevek':r.discount?'Ocenjeno plačilo s kuponom':r.unverified.length?'Informativni seštevek':'Skupaj'}</span><span>${pending.length&&(r.total>0||!r.missing.length)?money(r.total):'Ni podatkov'}</span>`;card.append(bottom);if(r.unverified.length){const caution=document.createElement('p');caution.className='warn';caution.style.fontSize='12px';caution.textContent='Nepotrjene cene: '+r.unverified.join(', ')+'. Preveri v trgovini.';card.append(caution)}if(r.missing.length){const note=document.createElement('p');note.className='warn';note.style.fontSize='12px';note.textContent='Manjka: '+r.missing.join(', ');card.append(note)}root.append(card)} }
-async function search(){const requested=pendingItems();if(busy||!requested.length)return;location.hash='cene';showView(true);const url=localStorage.getItem('cn_sb_url'),key=localStorage.getItem('cn_sb_key');if(!url||!isPublicSupabaseKey(key||'')){$('progress').textContent='Najprej shrani povezavo s Supabase.';$('priceSettings').hidden=false;return}$('priceSettings').hidden=true;busy=true;$('refresh').disabled=true;$('progress').textContent='Pridobivam ponudbe …';offers={};alternatives={};upcoming={};failures={};sources={};render();let count=0;
-for(const [index,i] of requested.entries()){try{const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),35000);let res;try{res=await fetch(url.replace(/\/$/,'')+'/functions/v1/search-prices',{method:'POST',headers:{'Content-Type':'application/json','apikey':key,'Authorization':'Bearer '+key},body:JSON.stringify({query:i.name}),signal:controller.signal})}finally{clearTimeout(timeout)}if(!res.ok)throw Error('HTTP '+res.status);const j=await res.json();offers[i.id]=Array.isArray(j.offers)?j.offers:[];alternatives[i.id]=Array.isArray(j.alternatives)?j.alternatives:[];upcoming[i.id]=Array.isArray(j.upcoming)?j.upcoming:[];Object.assign(sources,j.sources||{});count+=offers[i.id].length+alternatives[i.id].length}catch(e){offers[i.id]=[];failures[i.id]=String(e.message||e)}$('progress').textContent='Preverjeno '+(index+1)+'/'+requested.length+' izdelkov.';render()}
-$('sources').textContent=Object.entries(sources).map(([k,v])=>k+': '+v).join(' | ')||'Viri niso vrnili statusa.';$('progress').textContent=`Prejetih ponudb: ${count}. Preglej seštevke po trgovinah in primerjaj ponudbe pri posameznem izdelku.`;busy=false;$('refresh').disabled=false;render()}
+async function refreshHoferNotebook(){
+ const url=localStorage.getItem('cn_sb_url'),key=localStorage.getItem('cn_sb_key');
+ const queries=[...new Set(pendingItems().map(item=>item.name).filter(name=>name.length>=2&&name.length<=100))];
+ if(!url||!isPublicSupabaseKey(key||'')||!queries.length)return;
+ const signature=JSON.stringify([url,key,queries]);
+ if(hoferNotebookRequest?.signature===signature&&Date.now()<hoferNotebookRequest.expires)return;
+ const request={signature,expires:Infinity};
+ hoferNotebookRequest=request;
+ hoferNotebook=new Map();
+ try{
+   const results=[];
+   for(let start=0;start<queries.length;start+=20){
+     const response=await fetch(url.replace(/\/$/,'')+'/functions/v1/search-prices',{
+       method:'POST',headers:{'Content-Type':'application/json',apikey:key,Authorization:'Bearer '+key},
+       body:JSON.stringify({action:'hofer-notebook',queries:queries.slice(start,start+20)}),signal:AbortSignal.timeout(7000)
+     });
+     if(hoferNotebookRequest!==request)return;
+     if(!response.ok)throw Error('HTTP '+response.status);
+     const data=await response.json();
+     if(!Array.isArray(data.results))throw Error('Manjkajo rezultati Beležnice');
+     results.push(...data.results);
+   }
+   if(hoferNotebookRequest!==request)return;
+   hoferNotebook=new Map(results.map(({query,offers})=>[query,Array.isArray(offers)?offers:[]]));
+   request.expires=Date.now()+5*60000;
+ }catch{
+   if(hoferNotebookRequest!==request)return;
+   request.expires=0;
+ }
+ render();
+}
+async function search(){
+ const requested=pendingItems();
+ if(busy||!requested.length)return;
+ const url=localStorage.getItem('cn_sb_url'),key=localStorage.getItem('cn_sb_key');
+ if(!url||!isPublicSupabaseKey(key||'')){
+   location.hash='cene';showView(true);
+   $('progress').textContent='Najprej shrani povezavo s Supabase.';
+   $('priceSettings').hidden=false;
+   return;
+ }
+ $('priceSettings').hidden=true;
+ busy=true;offers={};alternatives={};upcoming={};failures={};sources={};sourcesByItem={};
+ location.hash='cene';showView(true);
+ $('progress').textContent='Pridobivam ponudbe …';
+ render();
+ let count=0;
+ for(const [index,item] of requested.entries()){
+   try{
+     const response=await fetch(url.replace(/\/$/,'')+'/functions/v1/search-prices',{
+       method:'POST',headers:{'Content-Type':'application/json',apikey:key,Authorization:'Bearer '+key},
+       body:JSON.stringify({query:item.name}),signal:AbortSignal.timeout(35000)
+     });
+     if(!response.ok)throw Error('HTTP '+response.status);
+     const data=await response.json();
+     offers[item.id]=Array.isArray(data.offers)?data.offers:[];
+     alternatives[item.id]=Array.isArray(data.alternatives)?data.alternatives:[];
+     upcoming[item.id]=Array.isArray(data.upcoming)?data.upcoming:[];
+     sourcesByItem[item.id]=data.sources||{};
+     Object.assign(sources,sourcesByItem[item.id]);
+     count+=offers[item.id].length+alternatives[item.id].length;
+   }catch(error){
+     offers[item.id]=[];
+     failures[item.id]=String(error.message||error);
+   }
+   $('progress').textContent='Preverjeno '+(index+1)+'/'+requested.length+' izdelkov.';
+   render();
+ }
+ $('sources').textContent=Object.entries(sources).map(([store,status])=>store+': '+status).join(' | ')||'Viri niso vrnili statusa.';
+ $('progress').textContent='Prejetih ponudb: '+count+'. Preglej seštevke po trgovinah in primerjaj ponudbe pri posameznem izdelku.';
+ busy=false;
+ render();
+}
+$('refreshPrices').onclick=search;
 function knownPrice(row){
  return {...row,lastKnown:true,price_status:'unverified',eligible_for_basket:false};
 }
@@ -1192,7 +1281,7 @@ function switchProfile(id){
  receiptHistory=readProfile(receiptKey,[]);
  preferences=readProfile(preferencesKey,[]);
  includeUnverified=readProfile(infoKey,false);
- offers={};alternatives={};upcoming={};sources={};failures={};
+ offers={};alternatives={};upcoming={};sources={};sourcesByItem={};failures={};
  for(const store of STORES)delete couponSelections[store];
  openStore=null;
  $('infoMode').checked=includeUnverified;
@@ -1253,7 +1342,7 @@ initProfiles();
 if(new URLSearchParams(location.search).has('povabilo')||location.hash.startsWith('#povabilo=')||sessionStorage.getItem('cn_pending_shared_invite'))$('sharedTools').open=true;
 showView();
 initReceiptImport();
-$('infoMode').checked=includeUnverified;$('infoMode').onchange=e=>{includeUnverified=e.target.checked;writeProfile(infoKey,includeUnverified);render()};$('productForm').onsubmit=event=>{event.preventDefault();add();$('newItem').focus()};$('refresh').onclick=search;$('clear').onclick=()=>{if(confirm('Izbrišem vse postavke na tem seznamu?')){for(const item of [...items])for(const store of STORES)delete choices[legacyChoiceKey(item,store)];items=[];offers={};alternatives={};upcoming={};failures={};persist();render()}};
+$('infoMode').checked=includeUnverified;$('infoMode').onchange=e=>{includeUnverified=e.target.checked;writeProfile(infoKey,includeUnverified);render()};$('productForm').onsubmit=event=>{event.preventDefault();add();$('newItem').focus()};$('refresh').onclick=search;$('clear').onclick=()=>{if(confirm('Izbrišem vse postavke na tem seznamu?')){for(const item of [...items])for(const store of STORES)delete choices[legacyChoiceKey(item,store)];items=[];offers={};alternatives={};upcoming={};sourcesByItem={};failures={};persist();render()}};
 function isPublicSupabaseKey(key){
  if(/^sb_publishable_[A-Za-z0-9_-]+$/.test(key))return true;
  try{
@@ -1270,7 +1359,7 @@ $('save').onclick=()=>{
  }
  localStorage.setItem('cn_sb_url',url);
  localStorage.setItem('cn_sb_key',key);
- couponRefresh=0;couponInfo={};
+ couponRefresh=0;couponInfo={};hoferNotebookRequest=null;hoferNotebook=new Map();
  $('configState').textContent='Povezava je shranjena v tem brskalniku.';
  window.dispatchEvent(new Event('cn-notebook-connection'));
 };
