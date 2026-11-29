@@ -258,8 +258,11 @@ function makeOffer(input:any){
 function applyBasketEligibility(offer:any,query:string,description=""){
   const requested=parseQuantity(query);
   const matchingPack=Boolean(requested&&sameQuantity(requested,parseQuantity(offer.unit)));
-  const needsDiaperSize=offer.store==="Lidl"&&/\bplenice\b/.test(norm(offer.name))&&!lidlDiaperSize(query);
-  const catalogueMatch=offer.store==="Lidl"&&offer.lidl_catalogue_match===true&&(!requested||matchingPack);
+  const needsDiaperSize=(offer.store==="Lidl"||offer.store==="Hofer")&&
+    /\bplenice\b/.test(norm(offer.name))&&!requestedDiaperSize(query);
+  const verifiedRetailerPrice=offer.store==="Lidl"&&offer.lidl_catalogue_match===true||
+    offer.store==="Hofer"&&offer.hofer_regular_price===true;
+  const catalogueMatch=verifiedRetailerPrice&&(!requested||matchingPack);
   offer.eligible_for_basket=Boolean(!needsDiaperSize&&!offer.lidl_plus_only&&!offer.coupon_condition&&offer.price_status==="current"&&
     (catalogueMatch||(matchingPack&&queryMatches(query,offer.name,description,offer.unit??"",offer.brand??""))));
   return offer;
@@ -589,13 +592,13 @@ const lidlProductAliases=[
   {words:/\bkrem\w* za rok\w*\b/,label:"krema za roke",categories:["/h/zdravje-in-lepota/h10096275"]},
 ];
 function lidlAlias(query:string){return lidlProductAliases.find(rule=>rule.words.test(norm(query)));}
-function lidlDiaperSize(query:string){
+function requestedDiaperSize(query:string){
   if(!/\bplenice\b/.test(norm(query)))return null;
   return diaperSize(query)??norm(query.replace(measuredPackage," ")).match(/ ([1-8])$/)?.[1]??null;
 }
 function lidlProductMatches(query:string,name:string,details:string,weight:string,brand:string,category?:string){
   if(wineWords(query))return lidlWineMatch(query,name,details,category,brand);
-  const diaper=lidlDiaperSize(query);
+  const diaper=requestedDiaperSize(query);
   if(diaper&&diaperSize(name)!==diaper)return false;
   const rule=lidlAlias(query);
   if(!rule)return queryMatches(query,name,details,weight,brand);
@@ -755,14 +758,22 @@ async function searchSitemap(store:"Lidl"|"Hofer",q:string){
   for(const offer of rows){
     const existing=merged.get(offer.url);
     if(store==="Lidl")merged.set(offer.url,preferLidlOffer(existing,offer));
-    else if(!existing||(!existing.unit&&offer.unit&&existing.price===offer.price))merged.set(offer.url,offer);
+    else if(!existing||existing.price_status!=="current"&&offer.price_status==="current"||
+      !existing.unit&&offer.unit&&existing.price===offer.price&&existing.price_status===offer.price_status)merged.set(offer.url,offer);
   }
   return [...merged.values()];
 }
 async function searchHoferListings(q:string){
   const base=SOURCES.hofer.base;
-  const category=CATEGORY_PAGES.find(entry=>entry.words.test(norm(q)))?.hofer;
-  const urls=[...(category?[base+category]:[]),base+"/izdelki/vse-spuscene-cene/k/1588161418378360"];
+  const query=norm(q);
+  const primary=CATEGORY_PAGES.find(entry=>entry.words.test(query))?.hofer;
+  const fallback=/\b(?:strucka|namaz|nutella)\b/.test(query)
+    ?"/izdelki/pekovski-izdelki-namazi-in-kosmici/k/1588161418378180"
+    :productType(q)==="laundry"?"/izdelki/izdelki-za-dom-in-gospodinjstvo/k/1588161418378270":null;
+  const vegetables=/\b(?:jusn\w* zelenjav\w*|zelenjav\w* za juho)\b/.test(query)?
+    ["/izdelki/sadje-in-zelenjava/k/1588161418378150","/izdelki/zamrznjeni-izdelki/k/1588161418378220"]:[];
+  const paths=new Set([primary,fallback,...vegetables,"/izdelki/vse-spuscene-cene/k/1588161418378360"]);
+  const urls=[...paths].filter(Boolean).map(path=>base+path);
   const pages=await Promise.all(urls.map(readHoferCategory));
   if(pages.every(page=>!page.html))throw new Error("Hofer: javne kategorije trenutno nedosegljive");
   return pages.flatMap(({url,html})=>hoferGridOffers(html,url,q));
@@ -807,16 +818,22 @@ async function searchCatalogDetails(store:"Lidl"|"Hofer",q:string){
     if(typeof p?.name!=="string")return null;
     const brand=brandName(p.brand);
     const description=plainText(p.description??"");
-    const weight=store==="Hofer"?description:"";
-    // Hofer puts the milk composition and pack size into the product facts.
-    const name=store==="Hofer"&&productType(q)==="milk"?milkDisplayName(p.name,description):p.name;
+    const isHofer=store==="Hofer";
+    const visibleUnit=isHofer?plainText(html.match(/data-test="product-details__unit-of-measurement"[^>]*>([^<]*)/i)?.[1]??"").split("(")[0]:"";
+    const weight=isHofer?[description,visibleUnit].filter(Boolean).join(" "):"";
+    const size=isHofer&&/\bplenice\b/.test(norm(p.name))?diaperSize(description):null;
+    const name=size?p.name+" – velikost "+size:isHofer&&productType(q)==="milk"?milkDisplayName(p.name,description):p.name;
+    if(isHofer&&requestedDiaperSize(q)&&requestedDiaperSize(q)!==size)return null;
     if(!queryMatches(q,name,description,weight,brand??""))return null;
     const offers=Array.isArray(p.offers)?p.offers:p.offers?[p.offers]:[];
     const offer=offers.find((x:any)=>x["@type"]==="Offer"&&x.priceCurrency==="EUR");
     if(offer&&validity(offer.priceValidUntil).status==="expired")return null;
-    const regular=store==="Hofer"?html.match(/<span class="base-price__regular">\s*<span>\s*(\d+,\d{2})(?:\s|&nbsp;)*(?:€|&euro;)\s*<\/span>/i)?.[1]:null;
-    const price=regular?Number(regular.replace(",",".")):offer?.price;
-    return makeOffer({store,name,description,weight,brand,price,image:p.image??pageImage(html),url,source:url});
+    const buyingArea=isHofer?html.match(/class="product-details__buying-area"([\s\S]*?)(?=<div class="(?:product-variant-dropdowns|product-details__information-wrapper))/i)?.[1]??"": "";
+    const visible=buyingArea.match(/<span class="base-price__regular">\s*<span>\s*(\d+,\d{2})(?:\s|&nbsp;)*(?:€|&euro;)\s*<\/span>/i)?.[1];
+    const price=visible?Number(visible.replace(",",".")):offer?.price;
+    const result=makeOffer({store,name,description,weight,brand,price,image:p.image??pageImage(html),url,source:url});
+    const regular=result&&visible&&price===Number(offer?.price)&&/\bTO NI AKCIJA\s*<\/div>/i.test(buyingArea);
+    return regular?{...result,price_status:"current" as const,hofer_regular_price:true}:result;
   });
 }
 async function readHoferCategory(url:string){
@@ -825,17 +842,19 @@ async function readHoferCategory(url:string){
 }
 function hoferGridOffers(html:string,source:string,q:string){
   const out=[];
+  const diaper=requestedDiaperSize(q);
   for(const card of html.matchAll(/<a href="(\/izdelek\/[a-z0-9-]+)" class="base-link product-tile__link[^"]*"[^>]*>([\s\S]*?)<\/a>/gi)){
     const body=card[2];
     // This marker identifies the regular-price cards on Hofer's category pages.
     if(!body.includes("TO NI AKCIJA"))continue;
     const name=plainText(body.match(/<div class="product-tile__name"[^>]*>\s*<p[^>]*>([^<]*)/i)?.[1]??"");
     const brand=plainText(body.match(/<div class="product-tile__brandname"[^>]*>\s*<p[^>]*>([^<]*)/i)?.[1]??"");
-    const weight=plainText(body.match(/class="product-tile__unit-of-measurement"[^>]*><p>([^<]*)/i)?.[1]??"");
+    const weight=plainText(body.match(/class="product-tile__unit-of-measurement"[^>]*><p>([^<]*)/i)?.[1]??"")
+      .replace(/\b(\d+)\s*[x×]\s*(?=kos\b)/i,"$1 ");
     const price=body.match(/<span class="base-price__regular">\s*<span>\s*(\d+,\d{2})(?:\s|&nbsp;)*(?:€|&euro;)\s*<\/span>/i)?.[1];
-    if(!name||!price||!queryMatches(q,name,"",weight,brand))continue;
+    if(!name||!price||diaper&&diaperSize(name)!==diaper||!queryMatches(q,name,"",weight,brand))continue;
     const offer=makeOffer({store:"Hofer",name,brand,weight,price:Number(price.replace(",",".")),image:body.match(/<img\b[^>]*\bsrc=["']([^"']+)["']/i)?.[1],url:"https://www.hofer.si"+card[1],source});
-    if(offer)out.push(offer);
+    if(offer)out.push({...offer,price_status:"current" as const,hofer_regular_price:true});
   }
   return out;
 }
@@ -1095,6 +1114,26 @@ function substitutionFor(query:string):{query:string;reason:string;rank:(offer:a
      new RegExp("\\b"+norm(brand)+"\\b").test(norm(offer.name+" "+(offer.brand??"")))?Infinity:0};
  }
  return null;
+}
+
+function hoferSubstitution(query:string):NonNullable<ReturnType<typeof packageSubstitution>>|null{
+  const words=searchWords(query);
+  if(words.join(" ")==="nutella"||words.join(" ")==="ferrero nutella"||words.join(" ")==="nutella ferrero"){
+    return {query:"Duo namaz Nutoka",reason:"Čokoladno-lešnikov namaz druge znamke",
+      rank:offer=>norm(offer.name)==="duo namaz"&&norm(offer.brand)==="nutoka"?0.45:Infinity};
+  }
+  if(productType(query)==="poli"&&poliForm(query)==="sliced"){
+    return {query:"Piščančje prsi",reason:"Piščančji narezek druge znamke",
+      rank:offer=>offer.url===SOURCES.hofer.base+"/izdelek/no-brand-piscancje-prsi-000000000000310835"?0.45:Infinity};
+  }
+  return null;
+}
+
+function hoferLaundryAlternative(query:string):NonNullable<ReturnType<typeof packageSubstitution>>|null{
+  if(productType(query)!=="laundry"||!detergentForm(query))return null;
+  return {query:["Detergent za pranje perila",...laundryTerms(query)].join(" "),
+    reason:"Detergent za perilo – oblika ni navedena",
+    rank:offer=>productType(offer.name)==="laundry"&&!offer.detergent_form?0.55:Infinity};
 }
 
 function typeSubstitution(query:string){
@@ -1372,7 +1411,9 @@ async function handleSearch(req:Request){
             ?[{offer,rank,reason:rule.reason}]:[];
         });
       };
-      const similarSearch=Promise.allSettled([packaging,typeSubstitution(q),...laundrySubstitutions(q),store==="Tuš"?battery:null]
+      const hoferLaundry=store==="Hofer"?hoferLaundryAlternative(q):null;
+      const alternative=store==="Hofer"?hoferSubstitution(q)??substitute:substitute;
+      const similarSearch=Promise.allSettled([packaging,typeSubstitution(q),...laundrySubstitutions(q),hoferLaundry,store==="Tuš"?battery:null]
         .filter(rule=>rule!==null).map(findAlternatives));
       const [current]=await Promise.allSettled([search(q)]);
       const rows:PriceOffer[]=current.status==="fulfilled"?current.value.filter(row=>row.price_status!=="expired"):[];
@@ -1382,7 +1423,7 @@ async function handleSearch(req:Request){
       const exact=matches.filter(row=>!row.coupon_condition);
       const [internal,other]=await Promise.all([
         similarSearch,
-        Promise.allSettled(!exact.length&&substitute?[findAlternatives(substitute)]:[]),
+        Promise.allSettled(!exact.length&&alternative?[findAlternatives(alternative)]:[]),
       ]);
       const alternativesById=new Map<string,any>();
       const identity=(offer:any)=>offer.url+"|"+norm(offer.name)+"|"+(offer.unit??"");
