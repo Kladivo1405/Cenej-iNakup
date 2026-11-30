@@ -1234,6 +1234,38 @@ function brandSubstitution(query:string):Substitution|null{
  }};
 }
 
+
+type ProductFamily={vocabulary:RegExp;terms:string[];exclude:RegExp;reason:string};
+const productFamilies:ProductFamily[]=[
+ {vocabulary:/\b(?:salam[aeoi]|narezek|narezki|narezka)\b/,
+  terms:["salama","narezek","Poli narezek"],exclude:/\b(?:sendvic\w*|pic[aeo]|pizz\w*|solat\w*|sirni|sir|zelenjavni|sadni|ribji|cokoladn\w*)\b/,
+  reason:"Salame in mesni narezki"},
+ {vocabulary:/\b(?:testenin[ae]|makaron[ie]|fusilli|peresniki|penne|spirale|spageti|spaghetti)\b/,
+  terms:["testenine","makaroni"],exclude:/\b(?:solat\w*|juha|omaka|zlica|posoda)\b/,
+  reason:"Druga oblika testenin"},
+ {vocabulary:/\b(?:drobtine|drobtinice|prezle)\b/,
+  terms:["drobtine","prezle"],exclude:/\b(?:paniran\w*|ocvrt\w*|zrez\w*)\b/,
+  reason:"Drobtine za paniranje"},
+];
+function familyAlternatives(query:string):Substitution[]{
+ const text=norm(withoutPackaging(query));
+ const family=productFamilies.find(f=>f.vocabulary.test(text)&&!f.exclude.test(text));
+ if(!family)return [];
+ const qualifiers=searchWords(text.replace(family.vocabulary," "));
+ return family.terms.filter(term=>norm(term)!==norm(query)).map(term=>({
+  query:term,reason:family.reason,rank:offer=>{
+   const title=norm(offer.name);
+   if(!family.vocabulary.test(title)||family.exclude.test(title))return Infinity;
+   const words=new Set(norm(title+" "+(offer.brand??"")).split(" "));
+   if(!qualifiers.every(word=>words.has(word)))return Infinity;
+   const target=parseQuantity(query);
+   if(target&&!sameQuantity(target,parseQuantity(offer.unit)))return Infinity;
+   return norm(term)==="poli narezek"&&words.has("poli")?0.22:0.35;
+  }
+ }));
+}
+
+
 function productSubstitution(query:string):Substitution|null{
  if(breadRoll(query)&&norm(query)!=="strucka")return {
    query:"Štručka",reason:"Druga vrsta ali pakiranje štručke",rank:o=>breadRoll(o.name)?0.35:Infinity
@@ -1763,7 +1795,7 @@ async function hoferNotebookResponse(input:unknown){
  const results=await Promise.all([...new Set(input as string[])].map(async query=>{
   const q=rollQuery(query).replace(/\bpračni(?=\s+praš)/gi,"pralni");
   const searches=[{term:discoveryTerms(q)[0]??"",rule:null as Substitution|null}];
-  for(const rule of [hoferSubstitution(q),hoferLaundryAlternative(q),productSubstitution(q),brandSubstitution(q),packageSubstitution(q)]){
+  for(const rule of [hoferSubstitution(q),hoferLaundryAlternative(q),productSubstitution(q),brandSubstitution(q),packageSubstitution(q),...familyAlternatives(q)]){
    if(!rule)continue;
    if(nutellaQuery(q)&&hazelnutSpreadQuery(rule.query))searches.push({term:"nutoka",rule},{term:"namaz",rule});
    else searches.push({term:discoveryTerms(rule.query)[0]??"",rule});
@@ -1843,7 +1875,7 @@ async function handleSearch(req:Request){
       };
       const hoferLaundry=store==="Hofer"?hoferLaundryAlternative(q):null;
       const similarSearch=Promise.allSettled([
-        packaging,branded,product,typeSubstitution(q),...laundrySubstitutions(q),hoferLaundry,
+        packaging,branded,product,...familyAlternatives(q),typeSubstitution(q),...laundrySubstitutions(q),hoferLaundry,
         store==="Hofer"?hoferSubstitution(q):null,store==="Tuš"?battery:null
       ]
         .filter(rule=>rule!==null).map(findAlternatives));
