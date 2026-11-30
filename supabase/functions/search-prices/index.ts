@@ -482,7 +482,7 @@ async function searchTus(q:string){
  for(const offer of details)listed.set(offer.url,offer);
  return [...listed.values()];
 }
-async function searchEurospin(q:string){
+async function loadEurospinOffers(){
  const url="https://www.eurospin.si/akcije/";
  const response=await fetchPublic(url);
  if(!response.ok)throw new Error("Eurospin HTTP "+response.status);
@@ -496,21 +496,25 @@ async function searchEurospin(q:string){
    const weight=plainText(card.match(/<div class="i_price_info"[^>]*>([^<]*)<\/div>/i)?.[1]??"").split(/\s+-\s+/)[0];
    const range=plainText(card.match(/<div class="date_current_promo"[^>]*>([^<]*)<\/div>/i)?.[1]??"");
    const price=plainText(card.match(/<i itemprop="price"[^>]*>([^<]*)<\/i>/i)?.[1]??"").match(/^(\d+,\d{2})\s*€$/)?.[1];
-   if(!name||!price||!activeEurospinRange(range)||!queryMatches(q,name,"",weight,brand))continue;
-   const offer=makeOffer({store:"Eurospin",name,brand,weight,price:Number(price.replace(",",".")),
-     priceValidUntil:activeEurospinRange(range),promotion:true,image:card.match(/<img\b[^>]*\bsrc=["']([^"']+)["']/i)?.[1],url,source:url});
-   if(offer)result.push(offer);
+   const dates=eurospinDates(range);
+   if(!name||!price||!dates)continue;
+   const input={store:"Eurospin",name,brand,weight,price:Number(price.replace(",",".")),
+     priceValidFrom:dates.from,priceValidUntil:dates.until,promotion:true,image:card.match(/<img\b[^>]*\bsrc=["']([^"']+)["']/i)?.[1],url,source:url};
+   result.push({input,dates});
  }
- return result.slice(0,20);
+ return result;
 }
-function activeEurospinRange(text:string,now=new Date()){
+function eurospinDates(text:string,now=new Date()){
  const range=text.match(/^(\d{1,2})\.(\d{1,2})\.?\s*[-–]\s*(\d{1,2})\.(\d{1,2})\.?$/);
  if(!range)return null;
  const [year,month,day]=slovenianDay.format(now).split("-").map(Number);
- const today=month*100+day;
  const start=Number(range[2])*100+Number(range[1]),end=Number(range[4])*100+Number(range[3]);
- const active=start<=end?today>=start&&today<=end:today>=start||today<=end;
- return active?new Date(Date.UTC(year+(start>end&&today>=start?1:0),Number(range[4])-1,Number(range[3]))).toISOString().slice(0,10):null;
+ const firstYear=year-(month===1&&Number(range[2])===12?1:0)+(month===12&&Number(range[2])===1?1:0);
+ const from=Date.UTC(firstYear,Number(range[2])-1,Number(range[1]));
+ const until=Date.UTC(firstYear+Number(start>end),Number(range[4])-1,Number(range[3]));
+ const current=Date.UTC(year,month-1,day);
+ if(until<current||from-current>31*86400000)return null;
+ return {from:new Date(from).toISOString().slice(0,10),until:new Date(until).toISOString().slice(0,10),future:from>current};
 }
 
 function collectProducts(obj:any):any[]{if(!obj||typeof obj!=="object")return[];const found:any[]=[];if(obj["@type"]==="Product"||(Array.isArray(obj["@type"])&&obj["@type"].includes("Product")))found.push(obj);if(Array.isArray(obj))for(const x of obj)found.push(...collectProducts(x));else for(const v of Object.values(obj))if(v&&typeof v==="object")found.push(...collectProducts(v));return found;}
@@ -1831,6 +1835,33 @@ async function handleSearch(req:Request){
   const sources:Record<string,string>={};
   const substitute=substitutionFor(q),packaging=packageSubstitution(q),battery=batterySubstitution(q);
   const branded=brandSubstitution(q),product=productSubstitution(q);
+  const eurospinPage=loadEurospinOffers();
+  const eurospinMatch=(term:string,entry:Awaited<typeof eurospinPage>[number])=>{
+    const row=entry.input;
+    const title=norm(row.name);
+    if(productType(term)==="poli"&&poliForm(term)==="sliced"&&
+       /^(?:mortadela|suha sunka)\b/.test(title)&&/\brezine\b/.test(title))
+      return "Drug mesni narezek";
+    if(["jusna zelenjava","zelenjava za juho"].includes(norm(term))&&
+       /\bzelenjav\w*/.test(title)&&/\b(?:minestro|juho)\b/.test(title))
+      return "Zelenjavna mešanica za juho";
+    return queryMatches(term,row.name,"",row.weight,row.brand)?"":null;
+  };
+  const searchEurospin=async(term:string)=>{
+    const rows=await eurospinPage;
+    const matches:PriceOffer[]=[];
+    for(const entry of rows){
+      if(entry.dates.future&&term!==q)continue;
+      const reason=eurospinMatch(term,entry);
+      if(reason===null)continue;
+      const offer=makeOffer(entry.input);
+      if(!offer)continue;
+      const result=reason?{...offer,substitution_reason:reason}:offer;
+      if(entry.dates.future)upcoming.push({...result,available_from:entry.dates.from,available_until:entry.dates.until});
+      else matches.push(result);
+    }
+    return matches.slice(0,20);
+  };
   const jobs=[["Tuš",searchTus],["Eurospin",searchEurospin],["Lidl",(term:string)=>searchSitemap("Lidl",term)],["Hofer",(term:string)=>searchSitemap("Hofer",term)],["Spar",(term:string)=>searchRetailer("Spar",term)],["Mercator",(term:string)=>searchRetailer("Mercator",term)]] as const;
   await Promise.all(jobs.map(async ([store,search])=>{
     try{
