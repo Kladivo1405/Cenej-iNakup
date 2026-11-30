@@ -200,9 +200,23 @@ function hazelnutSpread(name:string,brand=""){
  return /^(?:ferrero )?nutella(?: ferrero)?$/.test(searchWords(name).join(" "))||
    /\bnamaz\w*\b/.test(title)&&/\b(?:lesnik\w*|nutoka|choco nussa|nocciolata|nutella)\b/.test(product);
 }
+const rollWord=/\bstruck(?:a|e|o|i|ami|ah)?\b/;
+function breadRoll(name:string){
+ const title=norm(name);
+ return rollWord.test(title)&&! /\bsendvic\w*\b/.test(title);
+}
+function rollQuery(input:string){
+ if(norm(input)==="psenicna")return "pšenična štručka";
+ return input.replace(/(?<!\p{L})[sš]tru[cč]k(?:ami|ah|[aeoi])?(?!\p{L})/giu,"štručka");
+}
 function queryMatches(q:string,name:string,description="",weight="",brand=""):boolean {
  const title=norm(name);const combined=name+' '+description;
  const requestedWords=norm(q);
+ if(rollWord.test(requestedWords)){
+  const target=parseQuantity(q);
+  return breadRoll(name)&&(!target||sameQuantity(target,packageQuantity(name,weight,description)))&&
+    searchWords(q).filter(word=>!rollWord.test(word)).every(word=>norm(name+" "+brand).split(" ").includes(word));
+ }
  const greek=greekYogurt(q);
  if(greek&&!greekYogurt(name))return false;
  if(/\bbaterij\w*\s+aa\b/.test(requestedWords)){
@@ -993,11 +1007,11 @@ function mercatorDetail(html:string,url:string,q:string){
 }
 const mercatorOnline="https://mercatoronline.si";
 
-function mercatorLaundryOffer(row:any){
+function mercatorGridOffer(row:any,rolls=false){
   const data=row?.data;
   const name=typeof data?.name==="string"?plainText(data.name):"";
   const path=typeof row?.url==="string"?row.url:"";
-  if(row?.type!=="product"||productType(name)!=="laundry"||!/^\/izdelek\/\d+\/[a-z0-9-]+\/?$/.test(path))return null;
+  if(row?.type!=="product"||(rolls?!breadRoll(name):productType(name)!=="laundry")||!/^\/izdelek\/\d+\/[a-z0-9-]+\/?$/.test(path))return null;
   const url=mercatorOnline+path;
   const normal=Number(data.normal_price),current=Number(data.current_price);
   if(!(current>0&&Number.isFinite(current)))return null;
@@ -1026,27 +1040,30 @@ async function searchMercatorLaundry(query:string){
   const general=["detergent za pranje perila",...required].join(" ");
   const term=form==="powder"?["pralni prašek",...required].join(" "):
     form==="capsules"?["pralne kapsule",...required].join(" "):general;
+  const load=(term:string)=>mercatorGrid(term,required);
+  const rows=await load(term||query);
+  return rows.length||term===general?rows:await load(general);
+}
+
+async function mercatorGrid(search:string,required:string[],rolls=false){
   const endpoint=mercatorOnline+"/products/browseProducts/getProducts";
-  const load=async(search:string)=>{
+
     const parameters=new URLSearchParams({limit:"100",offset:"0",from:"0","filterData[search]":search});
     const response=await fetchPublic(endpoint+"?"+parameters,{"X-Requested-With":"XMLHttpRequest"});
     if(!response.ok)throw new Error("Mercator HTTP "+response.status);
     const data=await response.json();
     if(!Array.isArray(data?.products))throw new Error("Mercator: neprepoznan izpis iskanja");
-    const offers=new Map<string,NonNullable<ReturnType<typeof mercatorLaundryOffer>>>();
+    const offers=new Map<string,NonNullable<ReturnType<typeof mercatorGridOffer>>>();
     for(const row of data.products.slice(0,100)){
-      const offer=mercatorLaundryOffer(row);
+      const offer=mercatorGridOffer(row,rolls);
       if(!offer)continue;
       const words=new Set(norm(offer.name+" "+(offer.brand??"")).split(" "));
       if(required.every(word=>words.has(word)))offers.set(offer.url,offer);
     }
     return [...offers.values()];
-  };
-  const rows=await load(term||query);
-  return rows.length||term===general?rows:await load(general);
 }
 
-function laundrySubstitute(query:string,offer:NonNullable<ReturnType<typeof mercatorLaundryOffer>>){
+function laundrySubstitute(query:string,offer:NonNullable<ReturnType<typeof mercatorGridOffer>>){
   const requested=detergentForm(query);
   const form=offer.detergent_form;
   const reason=requested!==form&&requested?
@@ -1218,6 +1235,9 @@ function brandSubstitution(query:string):Substitution|null{
 }
 
 function productSubstitution(query:string):Substitution|null{
+ if(breadRoll(query)&&norm(query)!=="strucka")return {
+   query:"Štručka",reason:"Druga vrsta ali pakiranje štručke",rank:o=>breadRoll(o.name)?0.35:Infinity
+ };
  if(nutellaQuery(query))return {
    query:"Lešnikov namaz",reason:"Čokoladno-lešnikov namaz druge znamke",
    rank:offer=>hazelnutSpread(offer.name,offer.brand)&&!/\bnutella\b/.test(norm(offer.name+" "+(offer.brand??"")))?0.45:Infinity
@@ -1741,7 +1761,7 @@ async function hoferNotebookResponse(input:unknown){
    ...(rule?{substitution_reason:rule.reason}:{})}];
  }
  const results=await Promise.all([...new Set(input as string[])].map(async query=>{
-  const q=query.replace(/\bpračni(?=\s+praš)/gi,"pralni");
+  const q=rollQuery(query).replace(/\bpračni(?=\s+praš)/gi,"pralni");
   const searches=[{term:discoveryTerms(q)[0]??"",rule:null as Substitution|null}];
   for(const rule of [hoferSubstitution(q),hoferLaundryAlternative(q),productSubstitution(q),brandSubstitution(q),packageSubstitution(q)]){
    if(!rule)continue;
@@ -1771,7 +1791,7 @@ async function handleSearch(req:Request){
   if(body.action==="hofer-notebook")return await hoferNotebookResponse(body.queries);
   const input=String(body.query||"").trim();
   if(input.length<2||input.length>100)throw new Error("Vnesi iskalni niz med 2 in 100 znaki.");
-  const corrected=input.replace(/\bpračni(?=\s+praš)/gi,"pralni");
+  const corrected=rollQuery(input).replace(/\bpračni(?=\s+praš)/gi,"pralni");
   const q=/\bjajca\b/i.test(corrected)&&!parseQuantity(corrected)&&/\s[1-9]\d{0,2}$/.test(corrected)?corrected+" kos":corrected;
   const offers:any[]=[];
   const alternatives:any[]=[];
@@ -1782,6 +1802,19 @@ async function handleSearch(req:Request){
   const jobs=[["Tuš",searchTus],["Eurospin",searchEurospin],["Lidl",(term:string)=>searchSitemap("Lidl",term)],["Hofer",(term:string)=>searchSitemap("Hofer",term)],["Spar",(term:string)=>searchRetailer("Spar",term)],["Mercator",(term:string)=>searchRetailer("Mercator",term)]] as const;
   await Promise.all(jobs.map(async ([store,search])=>{
     try{
+      if(store==="Mercator"&&breadRoll(q)){
+        const pages=await Promise.allSettled(["štručka","štručke"].map(term=>mercatorGrid(term,[],true)));
+        const distinct=new Map(pages.flatMap(page=>page.status==="fulfilled"?page.value:[]).map(o=>[o.url,o]));
+        if(distinct.size){
+          let matched=0;
+          for(const o of distinct.values()){
+            if(queryMatches(q,o.name,"",o.unit??"",o.brand??"")){offers.push(applyBasketEligibility(o,q));matched++;}
+            else alternatives.push({...o,eligible_for_basket:false,substitution_reason:"Druga vrsta ali pakiranje štručke",match_score:65});
+          }
+          sources[store]=matched+" ujemanj · "+(distinct.size-matched)+" podobnih ponudb";
+          return;
+        }
+      }
       if(store==="Mercator"&&productType(q)==="laundry"){
         const [catalog,wider]=await Promise.all([
           searchMercatorLaundry(q).catch(()=>[]),
