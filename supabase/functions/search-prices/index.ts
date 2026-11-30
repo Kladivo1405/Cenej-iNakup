@@ -1614,7 +1614,7 @@ function hoferPageOffers(lines:LeafletText[],source:string,editionDate:string){
  return rows;
 }
 
-async function importHoferCatalogue(){
+async function hoferEdition(){
  const root="https://letaki.hofer.si/";
  const first=await fetchPublic(root,{},"manual");
  const location=new URL(first.headers.get("location")??root,root);
@@ -1631,24 +1631,50 @@ async function importHoferCatalogue(){
  if(!/^https:\/\/letaki\.hofer\.si\/[a-z0-9_-]+$/i.test(source)||!date||pdfUrl.origin!=="https://view.publitas.com"||
     !/^\/96384\/\d+\/pdfs\/[\da-f-]+\.pdf$/.test(pdfUrl.pathname))throw new Error("Neznan vir ali datum letaka");
  const editionDate=date[3]+"-"+date[2].padStart(2,"0")+"-"+date[1].padStart(2,"0");
- const document=await cataloguePdf(pdfUrl.href);
+ return {source,pdf:pdfUrl.href,editionDate,pages:Number(JSON.parse(raw[1]).numPages)};
+}
+type HoferEdition=Awaited<ReturnType<typeof hoferEdition>>;
+async function importHoferPages(edition:HoferEdition,start:number){
+ const {source,editionDate}=edition;
+ const document=await cataloguePdf(edition.pdf);
  const bounded=<T>(op:Promise<T>)=>"task" in document?Promise.race([op,document.rangeFailure]):op;
  try{
   const pdf="task" in document?await bounded(document.task.promise):document;
   if(pdf.numPages>120)throw new Error("Preveč strani v katalogu");
   const offers:PriceOffer[]=[];
-  for(let n=1;n<=pdf.numPages;n++){
+  for(let n=start;n<=Math.min(start+1,pdf.numPages);n++){
    const page=await bounded(pdf.getPage(n)),content=await bounded(page.getTextContent());
    const lines=content.items.flatMap(t=>"str" in t&&t.str.trim()?[{s:t.str.trim(),x:t.transform[4],y:t.transform[5],h:t.height}]:[]);
    offers.push(...hoferPageOffers(lines,source+"/page/"+n,editionDate));
    page.cleanup();
   }
-  if(!offers.length)throw new Error("V letaku ni prepoznanih cen");
+
   return {source,pages:pdf.numPages,observations:offers.length,stored:await storeNotebookOffers(offers)};
  }finally{if("task" in document)await document.task.destroy();else await document.destroy();}
 }
 
-async function catalogueImportResponse(token:unknown,store:"Lidl"|"Hofer"){
+async function importHoferCatalogue(token:string){
+ const edition=await hoferEdition();
+ if(!Number.isInteger(edition.pages)||edition.pages<1||edition.pages>120)throw new Error("Neznano število strani");
+ const url=Deno.env.get("SUPABASE_URL")+"/functions/v1/search-prices";
+ const key=Deno.env.get("SUPABASE_ANON_KEY")!;
+ let observations=0,stored=0;
+ for(let n=1;n<=edition.pages;n+=8){
+  const jobs=[];
+  for(let start=n;start<n+8&&start<=edition.pages;start+=2){
+   jobs.push(fetch(url,{method:"POST",headers:{"Content-Type":"application/json",apikey:key,Authorization:"Bearer "+key},
+    body:JSON.stringify({action:"import-hofer-pages",token,edition,start}),signal:AbortSignal.timeout(45000)
+   }).then(async response=>{
+    if(!response.ok)throw new Error("Hofer page "+start+": HTTP "+response.status);
+    const part=await response.json();observations+=part.observations;stored+=part.stored;
+   }));
+  }
+  await Promise.all(jobs);
+ }
+ if(!observations)throw new Error("V letaku ni prepoznanih cen");
+ return {source:edition.source,pages:edition.pages,observations,stored};
+}
+async function catalogueImportResponse(token:unknown,store:"Lidl"|"Hofer",part?:{edition:HoferEdition;start:number}){
  const denied=()=>new Response(JSON.stringify({error:"Uvoz ni dovoljen."}),{status:403,headers:jsonHeaders});
  if(typeof token!=="string"||!/^[a-f0-9]{64}$/.test(token))return denied();
  const connection=warehouseConnection();
@@ -1658,7 +1684,14 @@ async function catalogueImportResponse(token:unknown,store:"Lidl"|"Hofer"){
  });
  if(!authorized.ok||await authorized.json()!==true)return denied();
  try{
-  return new Response(JSON.stringify(store==="Hofer"?await importHoferCatalogue():await importLidlCatalogue()),{headers:jsonHeaders});
+  if(part){
+   const {edition,start}=part;
+   if(!edition||!/^https:\/\/view\.publitas\.com\/96384\/\d+\/pdfs\/[\da-f-]+\.pdf(?:\?|$)/.test(edition.pdf)||
+      !/^https:\/\/letaki\.hofer\.si\/[a-z0-9_-]+$/i.test(edition.source)||!/^\d{4}-\d\d-\d\d$/.test(edition.editionDate)||
+      !Number.isInteger(start)||start<1||start>120) return denied();
+   return new Response(JSON.stringify(await importHoferPages(edition,start)),{headers:jsonHeaders});
+  }
+  return new Response(JSON.stringify(store==="Hofer"?await importHoferCatalogue(token):await importLidlCatalogue()),{headers:jsonHeaders});
  }catch(error){
   console.warn(store+" catalogue import failed",error instanceof Error?error.message:"Error");
   return new Response(JSON.stringify({error:"Uvoz kataloga ni uspel."}),{status:502,headers:jsonHeaders});
@@ -1733,6 +1766,7 @@ async function handleSearch(req:Request){
   const body=await req.json();
   if(body.action==="coupons")return await couponResponse();
   if(body.action==="import-lidl-catalogue")return await catalogueImportResponse(body.token,"Lidl");
+  if(body.action==="import-hofer-pages")return await catalogueImportResponse(body.token,"Hofer",{edition:body.edition,start:body.start});
   if(body.action==="import-hofer-catalogue")return await catalogueImportResponse(body.token,"Hofer");
   if(body.action==="hofer-notebook")return await hoferNotebookResponse(body.queries);
   const input=String(body.query||"").trim();
