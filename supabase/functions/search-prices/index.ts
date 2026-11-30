@@ -1013,7 +1013,7 @@ function mercatorLaundryOffer(row:any){
   const offer=makeOffer({
     store:"Mercator",name,brand:data.brand_name,price:markdown||!Number.isFinite(normal)||normal<=0?current:normal,
     regularPrice:normal,priceValidUntil:markdown?.valid_to.replace(/^(\d{4})(\d{2})(\d{2}).*$/,"$1-$2-$3"),
-    promotion:Boolean(markdown),verifiedRegularPrice:true,image:row.mainImageSrc,url,source:mercatorOnline+"/brskaj"
+    promotion:Boolean(markdown),verifiedRegularPrice:Number.isFinite(normal)&&normal>0,image:row.mainImageSrc,url,source:mercatorOnline+"/brskaj"
   });
   return offer&&{...offer,url,detergent_form:detergentForm(name),promotion_note:bulk?plainText(bulk.hover_text):null};
 }
