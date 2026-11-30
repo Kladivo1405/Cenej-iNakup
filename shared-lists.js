@@ -20,10 +20,10 @@ const status = message => { byId('sharedStatus').textContent = message; };
 
 export async function connect() {
   if (client) return client;
-  const key = localStorage.getItem('cn_sb_key');
-  if (!isPublicSupabaseKey(key || '') || localStorage.getItem('cn_sb_url')?.replace(/\/$/, '') !== project) {
-    throw new Error('Najprej shrani povezavo s projektom CenejšiNakup v nastavitvah Supabase.');
-  }
+  const configuredUrl = localStorage.getItem('cn_sb_url')?.replace(/\/$/, '');
+  if (configuredUrl && configuredUrl !== project) throw new Error('Za prijavo izberi projekt CenejšiNakup v nastavitvah povezave.');
+  const savedKey = localStorage.getItem('cn_sb_key');
+  const key = isPublicSupabaseKey(savedKey || '') ? savedKey : accountPublicKey;
   client = window.supabase.createClient(project, key, {auth: {flowType: 'pkce'}});
   client.auth.onAuthStateChange((event, session) => {
     setTimeout(() => syncAccount(session?.user), 0);
@@ -57,7 +57,12 @@ async function syncAccount(user) {
   lists = [];
   byId('sharedUser').textContent = user?.email || '';
   byId('sharedAccount').hidden = !user;
-  byId('googleLogin').hidden = Boolean(user);
+  byId('accountGuest').hidden = Boolean(user);
+  byId('accountSignedIn').hidden = !user;
+  if (user) {
+    clearPendingEmail();
+    byId('authStatus').textContent = '';
+  }
   byId('sharedBasket').hidden = true;
   byId('sharedInvite').hidden = true;
   byId('sharedMembers').hidden = true;
@@ -197,14 +202,62 @@ async function refreshRows() {
   if (!rows.length) container.textContent = 'Skupni listek je prazen.';
 }
 
-byId('googleLogin').onclick = action(async () => {
+const pendingEmailKey = 'cn_signup_email';
+const authStatus = message => { byId('authStatus').textContent = message; };
+function showCode(email) {
+  sessionStorage.setItem(pendingEmailKey, email);
+  byId('emailAccess').open = true;
+  byId('emailForm').hidden = true;
+  byId('codeForm').hidden = false;
+  byId('loginPassword').value = '';
+  authStatus('Preveri e-pošto na ' + email + '. Vnesi kodo ali uporabi potrditveno povezavo v sporočilu.');
+}
+function clearPendingEmail() {
+  sessionStorage.removeItem(pendingEmailKey);
+  byId('emailForm').hidden = false;
+  byId('codeForm').hidden = true;
+  byId('codeForm').reset();
+  byId('loginPassword').value = '';
+}
+function authAction(handler) {
+  return action(async event => {
+    authStatus('');
+    try { await handler(event); }
+    catch (error) { authStatus(error.message || 'Prijava ni uspela. Poskusi znova.'); }
+  });
+}
+byId('emailForm').onsubmit = authAction(async event => {
+  const email = byId('loginEmail').value.trim();
+  const password = byId('loginPassword').value;
+  const {auth} = await connect();
+  if (event.submitter?.value === 'register') {
+    const data = await query(auth.signUp({email,password,options:{emailRedirectTo:appUrl.href}}));
+    if (!data.session) showCode(email);
+  } else {
+    const {error} = await auth.signInWithPassword({email,password});
+    if (error?.code === 'email_not_confirmed') showCode(email);
+    else if (error) throw error;
+  }
+});
+byId('codeForm').onsubmit = authAction(async () => {
+  const {auth} = await connect();
+  await query(auth.verifyOtp({email:sessionStorage.getItem(pendingEmailKey),token:byId('loginCode').value.trim(),type:'signup'}));
+});
+byId('resendCode').onclick = authAction(async () => {
+  const {auth} = await connect();
+  await query(auth.resend({type:'signup',email:sessionStorage.getItem(pendingEmailKey),options:{emailRedirectTo:appUrl.href}}));
+  authStatus('Potrditveno sporočilo je bilo ponovno poslano.');
+});
+byId('changeEmail').onclick = action(async () => {clearPendingEmail(); authStatus('');});
+byId('googleLogin').onclick = authAction(async () => {
   const auth = (await connect()).auth;
   await query(auth.signInWithOAuth({provider:'google',options:{redirectTo:appUrl.href}}));
 });
-byId('googleLogout').onclick = action(async () => {
+byId('googleLogout').onclick = authAction(async () => {
   await query(client.auth.signOut());
-  status('Odjavljen si.');
+  authStatus('Odjavljen si.');
 });
+if (sessionStorage.getItem(pendingEmailKey)) showCode(sessionStorage.getItem(pendingEmailKey));
 byId('sharedCreate').onsubmit = action(async () => {
   const input = byId('sharedName');
   const name = input.value.trim();
@@ -243,8 +296,8 @@ byId('sharedCopyLink').onclick = action(async () => {
     status('Kopiraj označeno povezavo.');
   }
 });
-if (localStorage.getItem('cn_sb_key')) connect().catch(error => status(error.message));
-if (invitation) status('Prijavi se z Googlom, da se pridružiš listku.');
+connect().catch(error => authStatus(error.message));
+if (invitation) status('Prijavi se v razdelku Moj račun, da se pridružiš listku.');
 setInterval(() => {
   if (!document.hidden && !updating && byId('sharedTools').open) refreshRows().catch(error => status(error.message));
 }, 4000);

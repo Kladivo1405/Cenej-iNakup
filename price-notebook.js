@@ -1,4 +1,4 @@
-import {connect} from './shared-lists.js?v=0.14';
+import {connect} from './shared-lists.js?v=0.18';
 
 const retailers = new Map([['Lidl','lidl'],['Hofer','hofer'],['Spar','spar'],['Tuš','tus'],['Mercator','mercator'],['Eurospin','eurospin']]);
 const button = document.getElementById('notebookSync');
@@ -41,7 +41,7 @@ button.onclick = async () => {
   try {
     status.textContent = await syncPrices(localNotebookPrices())
       ? 'Tvoje cene so shranjene v računu.'
-      : 'Za prenos se prijavi z Googlom v zavihku Seznami.';
+      : 'Za prenos se prijavi v razdelku Moj račun.';
   } catch {
     status.textContent = 'Prenos ni uspel. Cene so še vedno shranjene na tej napravi.';
   } finally { button.disabled = false; }
