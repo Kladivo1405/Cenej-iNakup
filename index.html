@@ -160,7 +160,7 @@ input::placeholder{color:#a4b0a6}
 <p>Popravi nazive, pakiranja in cene za eno pakiranje. Odkljukaj napačne ali znižane postavke.</p>
 <div id="receiptRows"></div>
 <button type="button" class="light" id="receiptAdd">Dodaj postavko</button>
-<button type="submit" class="primary">Shrani izbrane postavke</button>
+<button type="submit" class="primary">Shrani izbrane postavke</button><p class="muted">Ob prijavi se potrjeni izdelki, pakiranja, cene, trgovec in datum nakupa shranijo tudi v skupni cenik trgovca v zasebni bazi.</p>
 <p id="receiptSaveStatus" class="warn" role="status"></p></fieldset></form></details>
 </section>
 <div id="overviewTools">
@@ -199,6 +199,7 @@ input::placeholder{color:#a4b0a6}
  </div>
  <div id="priceStores"><h2 style="margin:22px 3px 13px" id="storesHeading" tabindex="-1">Košarice po trgovinah</h2><div id="storeNav" class="store-navigation" role="group" aria-labelledby="storesHeading"></div><div id="stores"></div>
 <details id="manualPrices" class="card"><summary>Vnesi ceno</summary>
+<p class="muted">Ob prijavi se vnesena cena shrani tudi v skupni cenik trgovca v zasebni bazi.</p>
 <form id="manualPriceForm" style="display:grid;gap:10px;margin-top:10px">
 <label>Trgovina <select id="manualStore" required><option value="">Izberi trgovino</option></select></label>
 <label>Izdelek <input id="manualName" maxlength="100" required></label>
