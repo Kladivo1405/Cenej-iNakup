@@ -292,6 +292,8 @@ function makeOffer(input:any){
     regular_price:Number.isFinite(regular)&&regular>price?regular:null,promotion,
     minimum_quantity:promotion&&Number.isSafeInteger(input.minimumQuantity)&&input.minimumQuantity>1?input.minimumQuantity:null,
     price_valid_until:valid.date,price_status:valid.status,coupon_condition:input.couponCondition as string|undefined,
+    price_valid_from:input.priceValidFrom as string|undefined,listed_promotion:Boolean(input.promotion),
+    verified_regular_price:Boolean(input.verifiedRegularPrice),
     eligible_for_basket:false,url:input.url??null,source:input.source??null,checked_at:new Date().toISOString()};
 }
 function applyBasketEligibility(offer:any,query:string,description=""){
@@ -400,9 +402,9 @@ function tusProductPricing(html:string,price:number|null){
     /\bkupon\b|\bgratis\b|1\s*\+\s*1/i.test(display)||
     (/ob nakupu|ali vec/i.test(display)&&!min);
   if(unsupported||price===null||!(promoPrice>0&&promoPrice<price)||!starts||starts>today||ends<today){
-    return {price,regularPrice:price};
+    return {price,regularPrice:price,verifiedRegularPrice:true};
   }
-  return {price:promoPrice,regularPrice:price,priceValidUntil:ends,promotion:true,minimumQuantity:min};
+  return {price:promoPrice,regularPrice:price,priceValidFrom:starts,priceValidUntil:ends,promotion:true,minimumQuantity:min,verifiedRegularPrice:true};
 }
 
 async function searchTus(q:string){
@@ -538,6 +540,7 @@ type PriceOffer=NonNullable<ReturnType<typeof makeOffer>>&{substitution_reason?:
 type LidlOffer=PriceOffer&{
   lidl_plus?:LidlPlusPrice; lidl_plus_only?:boolean;
   lidl_catalogue_match?:boolean;
+  hofer_regular_price?:boolean;
   lidl_variant?:string; lidl_discount_percent?:number; promotion_note?:string;
   available_from?:string; available_until?:string;
 };
@@ -671,13 +674,13 @@ const lidlPrintedOffers=[{
   source:lidlBase+"/l/sl/katalog/lidlov-katalog-2026-kw48/view/flyer/page/1",
   promotionNote:"34 % gratis",choosePack:true
 }];
-function lidlPrintedMatches(q:string){
+function lidlPrintedMatches(q?:string){
   const day=slovenianDay.format(new Date());
-  const requested=parseQuantity(q);
+  const requested=q?parseQuantity(q):null;
   return lidlPrintedOffers.flatMap(row=>{
-    if(day<row.from||day>row.until||!lidlProductMatches(q,row.name,"",row.weight,row.brand)||
+    if(day<row.from||day>row.until||(q&&!lidlProductMatches(q,row.name,"",row.weight,row.brand))||
       requested&&!sameQuantity(requested,parseQuantity(row.weight)))return [];
-    const offer=makeOffer({...row,store:"Lidl",url:row.source,priceValidUntil:row.until,promotion:Boolean(row.promotionNote)});
+    const offer=makeOffer({...row,store:"Lidl",url:row.source,priceValidFrom:row.from,priceValidUntil:row.until,promotion:Boolean(row.promotionNote)});
     if(!offer)return [];
     const choosePack=row.choosePack&&!requested;
     return [{...offer,lidl_catalogue_match:!choosePack,promotion_note:row.promotionNote,
@@ -759,7 +762,8 @@ function lidlGridOffers(html:string,url:string,q?:string,upcoming=false,now=Date
     const paid=bundle?.[1]?Number(bundle[1]):(quantity?.count??0)-free;
     const bundleLabel=paid>0&&free>0&&quantity?.count===paid+free?paid+" + "+free+" gratis":undefined;
     const offer=makeOffer({store:"Lidl",name,brand,weight,price:publicPrice??plus?.price.price,
-      regularPrice:p.price.oldPrice?.price??p.price.oldPrice??region?.discount?.deletedPrice,priceValidUntil:publicPrice===null?plus?.price.until:!upcoming&&publicEnds?new Date(publicEnds).toISOString():null,
+      regularPrice:p.price.oldPrice?.price??p.price.oldPrice??region?.discount?.deletedPrice,
+      priceValidFrom:starts===null?undefined:new Date(starts).toISOString(),priceValidUntil:publicPrice===null?plus?.price.until:!upcoming&&publicEnds?new Date(publicEnds).toISOString():null,
       promotion:Boolean(p.price.oldPrice||lidlDiscountPercent(region)||bundleLabel),image:p.imageList_V2?.[0]?.variants?.find((v:any)=>v.ratio==="4:3")?.sizes?.mediumUrl??p.image??p.imageList?.[0],url:lidlBase+path,source:url});
     if(!offer)continue;
     const confirmedPublicPrice=publicPrice!==null&&region?.currencyCode==="EUR"&&region.price===publicPrice&&
@@ -1009,7 +1013,7 @@ function mercatorLaundryOffer(row:any){
   const offer=makeOffer({
     store:"Mercator",name,brand:data.brand_name,price:markdown||!Number.isFinite(normal)||normal<=0?current:normal,
     regularPrice:normal,priceValidUntil:markdown?.valid_to.replace(/^(\d{4})(\d{2})(\d{2}).*$/,"$1-$2-$3"),
-    promotion:Boolean(markdown),image:row.mainImageSrc,url,source:mercatorOnline+"/brskaj"
+    promotion:Boolean(markdown),verifiedRegularPrice:Number.isFinite(normal)&&normal>0,image:row.mainImageSrc,url,source:mercatorOnline+"/brskaj"
   });
   return offer&&{...offer,url,detergent_form:detergentForm(name),promotion_note:bulk?plainText(bulk.hover_text):null};
 }
@@ -1504,35 +1508,80 @@ function notebookObservations(rows:PriceOffer[]){
    retailer_id:retailer,product_name:offer.name.slice(0,160),brand:offer.brand?.slice(0,100)??null,
    packaging:(offer.unit??"").slice(0,100),product_variant:(offer.lidl_variant??"").slice(0,100),
    quantity_value:pack?.amount??null,quantity_unit:pack?.unit??null,
-   product_url:notebookSource(offer.url),source_url:source,checked_at:offer.checked_at,
+   product_url:notebookSource(offer.url),source_url:source,checked_at:offer.checked_at,image_url:offer.image_url,
    source_kind:/\/l\/sl\/katalog\/|\/c\/|\/letak_|\/katalog\//.test(new URL(source).pathname)?"catalogue":"website",
-   valid_from:notebookDate(offer.available_from),valid_until:notebookDate(offer.available_until??offer.price_valid_until)
+   valid_from:notebookDate(offer.available_from??offer.price_valid_from),valid_until:notebookDate(offer.available_until??offer.price_valid_until)
   };
   const unitPrice=(price:number)=>pack&&price/pack.amount>=0.00005?price/pack.amount:null;
   const saved=[];
+  const priceRole=offer.listed_promotion?"promotion":base.valid_until?"limited":
+   offer.hofer_regular_price||offer.verified_regular_price?"regular":"observed";
   if(!offer.lidl_plus_only)saved.push({
    ...base,price_eur:offer.price,regular_price_eur:offer.regular_price,unit_price_eur:unitPrice(offer.price),
-   price_kind:"public",price_status:offer.available_from?"upcoming":offer.price_status
+   price_kind:"public",price_status:offer.available_from?"upcoming":offer.price_status,price_role:priceRole,
+   regular_price_verified:offer.verified_regular_price,discount_percent:offer.lidl_discount_percent,
+   conditions:[offer.coupon_condition,offer.promotion_note].filter(Boolean).join(" · ")||null,
+   minimum_quantity:offer.minimum_quantity
   });
   if(offer.lidl_plus)saved.push({
    ...base,price_eur:offer.lidl_plus.price,regular_price_eur:offer.lidl_plus.previous_price??null,
-   unit_price_eur:unitPrice(offer.lidl_plus.price),price_kind:"loyalty",price_status:"current",
+   unit_price_eur:unitPrice(offer.lidl_plus.price),price_kind:"loyalty",price_status:"current",price_role:"promotion",
+   regular_price_verified:false,discount_percent:offer.lidl_plus.percent,
+   conditions:offer.lidl_plus.coupon_required?"Aktiviraj kupon Lidl Plus":"Lidl Plus",
    valid_from:notebookDate(offer.lidl_plus.from),valid_until:notebookDate(offer.lidl_plus.until)
   });
   return saved;
  });
 }
+function warehouseConnection(){
+ const api=Deno.env.get("SUPABASE_URL"),key=Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+ if(!api||!key||!/^https:\/\/[a-z0-9-]+\.supabase\.co\/?$/.test(api))return null;
+ return {rpc:api.replace(/\/$/,"")+"/rest/v1/rpc/",headers:{"Content-Type":"application/json",apikey:key,Authorization:"Bearer "+key}};
+}
 async function storeNotebookOffers(rows:PriceOffer[]){
- let api:string|undefined,key:string|undefined;
- try{api=Deno.env.get("SUPABASE_URL");key=Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");}catch{return;}
- if(!api||!key||!/^https:\/\/[a-z0-9-]+\.supabase\.co\/?$/.test(api))return;
- const data=notebookObservations(rows);
- if(!data.length)return;
- const response=await fetch(api.replace(/\/$/,"")+"/rest/v1/rpc/record_retailer_prices",{
-  method:"POST",headers:{"Content-Type":"application/json",apikey:key,Authorization:"Bearer "+key},
-  body:JSON.stringify({observations:data.slice(0,250)}),signal:AbortSignal.timeout(4500)
+ const connection=warehouseConnection();
+ if(!connection)return 0;
+ const observations=notebookObservations(rows);
+ let stored=0;
+ for(let start=0;start<observations.length;start+=250){
+  const response=await fetch(connection.rpc+"record_retailer_prices",{
+   method:"POST",headers:connection.headers,
+   body:JSON.stringify({observations:observations.slice(start,start+250)}),signal:AbortSignal.timeout(5000)
+  });
+  if(!response.ok)throw new Error("Price warehouse write failed: "+response.status);
+  stored+=Number(await response.json());
+ }
+ return stored;
+}
+
+async function importLidlCatalogue(){
+ const urls=await lidlCatalogueUrls();
+ if(!urls.length)throw new Error("Lidl catalogue index is empty");
+ const pages=await Promise.allSettled(urls.map(async url=>{
+  const html=await lidlPage(url);
+  return [...lidlGridOffers(html,url),...lidlGridOffers(html,url,undefined,true)];
+ }));
+ const offers=[...lidlPrintedMatches(),...pages.flatMap(page=>page.status==="fulfilled"?page.value:[])];
+ if(!offers.length)throw new Error("Lidl catalogue has no readable prices");
+ const stored=await storeNotebookOffers(offers);
+ return {pages:pages.filter(page=>page.status==="fulfilled").length,observations:offers.length,stored};
+}
+
+async function lidlCatalogueImportResponse(token:unknown){
+ const denied=()=>new Response(JSON.stringify({error:"Uvoz ni dovoljen."}),{status:403,headers:jsonHeaders});
+ if(typeof token!=="string"||!/^[a-f0-9]{64}$/.test(token))return denied();
+ const connection=warehouseConnection();
+ if(!connection)return denied();
+ const authorized=await fetch(connection.rpc+"catalogue_import_authorized",{
+  method:"POST",headers:connection.headers,body:JSON.stringify({p_token:token}),signal:AbortSignal.timeout(4000)
  });
- if(!response.ok)console.warn("Price notebook write failed",response.status);
+ if(!authorized.ok||await authorized.json()!==true)return denied();
+ try{
+  return new Response(JSON.stringify(await importLidlCatalogue()),{headers:jsonHeaders});
+ }catch(error){
+  console.warn("Lidl catalogue import failed",error instanceof Error?error.message:"Error");
+  return new Response(JSON.stringify({error:"Uvoz Lidlovih katalogov ni uspel."}),{status:502,headers:jsonHeaders});
+ }
 }
 
 type NotebookPrice={product_name:string;brand:string|null;packaging:string;price_eur:number;
@@ -1543,12 +1592,10 @@ async function hoferNotebookResponse(input:unknown){
  if(!Array.isArray(input)||input.length>20||input.some(query=>typeof query!=="string"||query.length<2||query.length>100)){
   return new Response(JSON.stringify({error:"Neveljavni iskalni nizi."}),{status:400,headers:jsonHeaders});
  }
- const api=Deno.env.get("SUPABASE_URL"),key=Deno.env.get("SUPABASE_ANON_KEY");
- if(!api||!key||!/^https:\/\/[a-z0-9-]+\.supabase\.co\/?$/.test(api)){
-  return new Response(JSON.stringify({error:"Beležnica ni na voljo."}),{status:503,headers:jsonHeaders});
- }
- const endpoint=api.replace(/\/$/,"")+"/rest/v1/rpc/retailer_notebook_list";
- const headers={"Content-Type":"application/json",apikey:key,Authorization:"Bearer "+key};
+ const connection=warehouseConnection();
+ if(!connection)return new Response(JSON.stringify({error:"Beležnica ni na voljo."}),{status:503,headers:jsonHeaders});
+ const endpoint=connection.rpc+"hofer_archive_candidates";
+ const headers=connection.headers;
  const today=slovenianDay.format(new Date());
  const lookups=new Map<string,Promise<NotebookPrice[]>>();
  function lookup(term:string){
@@ -1558,7 +1605,7 @@ async function hoferNotebookResponse(input:unknown){
   if(existing)return existing;
   const request=fetch(endpoint,{
    method:"POST",headers,
-   body:JSON.stringify({p_retailer:"hofer",p_search:search}),signal:AbortSignal.timeout(4500)
+   body:JSON.stringify({p_search:search}),signal:AbortSignal.timeout(4500)
   }).then(async response=>{
    if(!response.ok)throw new Error("Notebook lookup failed: "+response.status);
    return await response.json() as NotebookPrice[];
@@ -1604,6 +1651,7 @@ async function handleSearch(req:Request){
   if(req.method!=="POST")return new Response(JSON.stringify({error:"POST required"}),{status:405,headers:jsonHeaders});
   const body=await req.json();
   if(body.action==="coupons")return await couponResponse();
+  if(body.action==="import-lidl-catalogue")return await lidlCatalogueImportResponse(body.token);
   if(body.action==="hofer-notebook")return await hoferNotebookResponse(body.queries);
   const input=String(body.query||"").trim();
   if(input.length<2||input.length>100)throw new Error("Vnesi iskalni niz med 2 in 100 znaki.");

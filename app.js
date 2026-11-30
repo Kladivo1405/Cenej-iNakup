@@ -667,9 +667,9 @@ function renderStoreNavigation(results){
  }
 }
 function showView(focus=false){
- const view={'#cene':'prices','#listek':'list','#beleznica':'notebook'}[location.hash]||'overview';
+ const view={'#cene':'prices','#listek':'list'}[location.hash]||'overview';
  if(view!=='prices'&&offerDialog.open)offerDialog.close();
- for(const panel of ['overview','list','prices','notebook']){
+ for(const panel of ['overview','list','prices']){
    $(panel+'View').hidden=panel!==view;
    const tab=$(panel+'Tab');
    if(panel===view)tab.setAttribute('aria-current','page');
@@ -1297,7 +1297,6 @@ function switchProfile(id){
  $('manualPriceForm').reset();
  $('manualStatus').textContent='';
  $('profileStatus').textContent='';
- window.dispatchEvent(new Event('cn-notebook-profile'));
  renderProfiles();
  render();
 }
@@ -1361,7 +1360,6 @@ $('save').onclick=()=>{
  localStorage.setItem('cn_sb_key',key);
  couponRefresh=0;couponInfo={};hoferNotebookRequest=null;hoferNotebook=new Map();
  $('configState').textContent='Povezava je shranjena v tem brskalniku.';
- window.dispatchEvent(new Event('cn-notebook-connection'));
 };
 $('sburl').value=localStorage.getItem('cn_sb_url')||'';
 const savedConnectionKey=localStorage.getItem('cn_sb_key');
