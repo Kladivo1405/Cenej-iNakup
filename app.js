@@ -1077,10 +1077,10 @@ async function recognizeReceipt(file,store){
  finally{await worker.terminate()}
 }
 async function recognizeReceiptWithAI(file,store){
- const {connect}=await import('./shared-lists.js');
+ const {connect}=await import('./shared-lists.js?v=0.18');
  const client=await connect();
  const {data:{session},error}=await client.auth.getSession();
- if(error||!session)throw new Error('Za branje z AI se prijavi z Googlom.');
+ if(error||!session)throw new Error('Za branje z AI se prijavi v razdelku Moj račun.');
  const image=await prepareReceiptImage(file,false);
  const jpeg=await new Promise(resolve=>image.toBlob(resolve,'image/jpeg',0.86));
  if(!jpeg||jpeg.size>3*1024*1024)throw new Error('Slika je prevelika za AI.');
@@ -1351,6 +1351,12 @@ function initProfiles(){
    $('manualStatus').textContent='Cena je shranjena v tem profilu.';
    render();
  };
+}
+const accountProject='https://pccpqzkdmuedtshpbvph.supabase.co';
+const accountPublicKey='sb_publishable_ssk5PmyzFVAr7c33BHxXmQ_VslE0idh';
+if(!localStorage.getItem('cn_sb_url')&&!localStorage.getItem('cn_sb_key')){
+ localStorage.setItem('cn_sb_url',accountProject);
+ localStorage.setItem('cn_sb_key',accountPublicKey);
 }
 initProfiles();
 if(new URLSearchParams(location.search).has('povabilo')||location.hash.startsWith('#povabilo=')||sessionStorage.getItem('cn_pending_shared_invite'))$('sharedTools').open=true;

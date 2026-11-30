@@ -116,6 +116,18 @@ input::placeholder{color:#a4b0a6}
  <a href="#cene" id="pricesTab">Cene</a>
 </nav>
 <section id="overviewView" aria-labelledby="overviewHeading">
+ <section class="card" aria-labelledby="accountHeading"><h2 id="accountHeading">Moj račun</h2>
+ <div id="accountGuest">
+ <button id="googleLogin" type="button" class="primary">Prijavi se z Googlom</button>
+ <details id="emailAccess"><summary>Prijava ali registracija z e-pošto</summary>
+ <form id="emailForm"><p><label>E-pošta <input id="loginEmail" type="email" autocomplete="email" required></label></p>
+ <p><label>Geslo <input id="loginPassword" type="password" autocomplete="current-password" required></label></p>
+ <button class="primary" type="submit">Prijava</button> <button class="soft" type="submit" value="register">Ustvari račun</button></form>
+ <form id="codeForm" hidden><p><label>Potrditvena koda iz e-pošte <input id="loginCode" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]+" required></label></p>
+ <button class="primary">Potrdi račun</button> <button id="resendCode" type="button" class="soft">Ponovno pošlji</button>
+ <button id="changeEmail" type="button" class="light">Nazaj</button></form></details></div>
+ <div id="accountSignedIn" hidden><div class="row"><span id="sharedUser"></span><button id="googleLogout" type="button" class="light">Odjava</button></div></div>
+ <p id="authStatus" role="status"></p></section>
  <div class="list-page-heading"><h2 id="overviewHeading" tabindex="-1">Nakupovalni seznami</h2></div>
  <div id="listCards"></div>
  <details class="card" id="createList"><summary>＋ Nov seznam</summary>
@@ -153,9 +165,9 @@ input::placeholder{color:#a4b0a6}
 </section>
 <div id="overviewTools">
 <details class="card" id="sharedTools"><summary>Skupni nakupovalni listki</summary>
-<button id="googleLogin" type="button" class="primary">Prijavi se z Googlom</button>
+
 <div id="sharedAccount" hidden>
-<div class="row"><span id="sharedUser"></span><button id="googleLogout" type="button" class="light">Odjava</button></div>
+
 <form id="sharedCreate" class="add"><input id="sharedName" placeholder="Ime novega listka" aria-label="Ime novega listka" maxlength="80" required><button class="soft">Ustvari</button></form>
 <label><input id="sharedCopy" type="checkbox" style="width:auto" checked> Kopiraj moj trenutni listek</label>
 <div class="row" style="flex-wrap:wrap;margin-top:12px"><label>Skupni listek <select id="sharedSelect"></select></label><button id="sharedInvite" type="button" class="soft" hidden>Pripravi povabilo</button></div>
@@ -167,7 +179,7 @@ input::placeholder{color:#a4b0a6}
 </div></div>
 <p id="sharedStatus" class="status" role="status"></p>
 </details>
-<details class="card"><summary>Profili</summary>
+<details class="card"><summary>Lokalni profili na tej napravi</summary>
 <label>Profil <select id="profileSelect"></select></label>
 <details id="newProfile" style="margin-top:10px"><summary>Nov profil</summary>
 <form id="profileForm" class="add"><input id="profileName" aria-label="Ime profila" maxlength="40" required><button class="soft">Ustvari</button></form>
@@ -202,4 +214,4 @@ input::placeholder{color:#a4b0a6}
  <div class="picker-controls"><label>Razvrsti <select id="offerSort"><option value="promotion">Najprej akcije</option><option value="unit">Cena na enoto</option><option value="price">Cena pakiranja</option></select></label><button id="offerReset" type="button" class="light">Samodejna izbira</button></div></div>
  <div id="offerGroups"></div>
 </dialog>
-</main><script src="./vendor/supabase/supabase.js"></script><script src="./app.js?v=0.17"></script><script type="module" src="./shared-lists.js?v=0.14"></script><script type="module" src="./price-notebook.js?v=0.16"></script></body></html>
+</main><script src="./vendor/supabase/supabase.js"></script><script src="./app.js?v=0.18"></script><script type="module" src="./shared-lists.js?v=0.18"></script><script type="module" src="./price-notebook.js?v=0.18"></script></body></html>
