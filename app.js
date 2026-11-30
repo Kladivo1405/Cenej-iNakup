@@ -807,8 +807,17 @@ function renderStoreProduct(item,store){
      sourcesByItem[item.id]?.[store]?.startsWith('ni podatka:')?'Cen trgovine trenutno ni bilo mogoče preveriti':
      'Ni potrjene primerljive ponudbe';
    line.innerHTML=`<div class="row"><div><b>${esc(item.name)}</b><br><small>${message}</small></div>
-     ${rows.length||looking||!searched?'':'<span class="warn">Ni cene</span>'}</div>`;
+     ${rows.length||looking||!searched||failures[item.id]?'':'<span class="warn">Ni cene</span>'}</div>`;
    if(receipt)renderReceiptPrice(receipt,line);
+ }
+ if(failures[item.id]){
+   const retry=document.createElement('button');
+   retry.type='button';
+   retry.className='soft';
+   retry.textContent='Ponovi iskanje za ta izdelek';
+   retry.disabled=busy;
+   retry.onclick=()=>search(item);
+   line.append(retry);
  }
  if(store==='Lidl')renderLidlPromotion(item,line,offer,rows);
  renderOfferPicker(item,store,line,rows);
@@ -902,8 +911,8 @@ async function refreshHoferNotebook(){
  }
  render();
 }
-async function search(){
- const requested=pendingItems();
+async function search(itemToRetry){
+ const requested=itemToRetry?[itemToRetry]:pendingItems();
  if(busy||!requested.length)return;
  const url=localStorage.getItem('cn_sb_url'),key=localStorage.getItem('cn_sb_key');
  if(!url||!isPublicSupabaseKey(key||'')){
@@ -913,7 +922,13 @@ async function search(){
    return;
  }
  $('priceSettings').hidden=true;
- busy=true;offers={};alternatives={};upcoming={};failures={};sources={};sourcesByItem={};
+ busy=true;
+ if(itemToRetry){
+   delete failures[itemToRetry.id];
+   delete offers[itemToRetry.id];
+ }else{
+   offers={};alternatives={};upcoming={};failures={};sources={};sourcesByItem={};
+ }
  location.hash='cene';showView(true);
  $('progress').textContent='Pridobivam ponudbe …';
  render();
@@ -944,7 +959,7 @@ async function search(){
  busy=false;
  render();
 }
-$('refreshPrices').onclick=search;
+$('refreshPrices').onclick=()=>search();
 function knownPrice(row){
  return {...row,lastKnown:true,price_status:'unverified',eligible_for_basket:false};
 }
@@ -1341,7 +1356,7 @@ initProfiles();
 if(new URLSearchParams(location.search).has('povabilo')||location.hash.startsWith('#povabilo=')||sessionStorage.getItem('cn_pending_shared_invite'))$('sharedTools').open=true;
 showView();
 initReceiptImport();
-$('infoMode').checked=includeUnverified;$('infoMode').onchange=e=>{includeUnverified=e.target.checked;writeProfile(infoKey,includeUnverified);render()};$('productForm').onsubmit=event=>{event.preventDefault();add();$('newItem').focus()};$('refresh').onclick=search;$('clear').onclick=()=>{if(confirm('Izbrišem vse postavke na tem seznamu?')){for(const item of [...items])for(const store of STORES)delete choices[legacyChoiceKey(item,store)];items=[];offers={};alternatives={};upcoming={};sourcesByItem={};failures={};persist();render()}};
+$('infoMode').checked=includeUnverified;$('infoMode').onchange=e=>{includeUnverified=e.target.checked;writeProfile(infoKey,includeUnverified);render()};$('productForm').onsubmit=event=>{event.preventDefault();add();$('newItem').focus()};$('refresh').onclick=()=>search();$('clear').onclick=()=>{if(confirm('Izbrišem vse postavke na tem seznamu?')){for(const item of [...items])for(const store of STORES)delete choices[legacyChoiceKey(item,store)];items=[];offers={};alternatives={};upcoming={};sourcesByItem={};failures={};persist();render()}};
 function isPublicSupabaseKey(key){
  if(/^sb_publishable_[A-Za-z0-9_-]+$/.test(key))return true;
  try{
