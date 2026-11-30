@@ -30,7 +30,7 @@ const activeList=()=>listState.lists.find(list=>list.id===listState.activeId)||l
 let includeUnverified=readProfile(infoKey,false),items=activeList().items,choices=readProfile(choicesKey,{});
 const pendingItems=()=>items.filter(item=>!item.bought);
 let offers={},alternatives={},upcoming={},sources={},sourcesByItem={},failures={},busy=false;
-let hoferNotebook=new Map(),hoferNotebookRequest=null;
+let retailerArchive=new Map(),archiveRequest=null;
 const persist=()=>{
  activeList().items=items;
  writeProfile(listsKey,listState);
@@ -86,12 +86,12 @@ function canUsePrice(o){return !o.lidl_plus_only&&!o.coupon_condition&&(o.eligib
 function alternativesFor(item,store){
  return (alternatives[item.id]||[]).filter(o=>storeOf(o)===store&&numericPrice(o)!==null);
 }
-function hoferNotebookRows(item,store){
- return store==='Hofer'?hoferNotebook.get(item.name)||[]:[];
+function archiveRows(item,store){
+ return (retailerArchive.get(item.name)||[]).filter(row=>storeOf(row)===store);
 }
 function offerRows(item,store){
  const byId=new Map();
- for(const offer of [...candidates(item,store),...alternativesFor(item,store),...hoferNotebookRows(item,store)]){
+ for(const offer of [...candidates(item,store),...alternativesFor(item,store),...archiveRows(item,store)]){
    const id=offerId(offer);
    if(!byId.has(id)&&(hasCurrentPublicPrice(offer)||activeLidlPlus(offer)))byId.set(id,offer);
  }
@@ -219,8 +219,9 @@ function openOfferPicker(item,store,rows,origin){
        (b.match_score??100)-(a.match_score??100)||numericPrice(aPrice)-numericPrice(bPrice);
    }
    for(const [title,group] of [
-     ['Ujema se z iskanjem',rows.filter(match)],
-     ['Podobni izdelki',rows.filter(offer=>!match(offer))]
+     ['Ujema se z iskanjem',rows.filter(o=>!o.lastKnown&&match(o))],
+     ['Podobni izdelki',rows.filter(o=>!o.lastKnown&&!match(o))],
+     ['Prejšnje ponudbe',rows.filter(o=>o.lastKnown)]
    ]){
      if(!group.length)continue;
      const section=document.createElement('section');
@@ -306,7 +307,7 @@ function productCard(item,store,offer,current){
    info.append(standard);
  }
  const reason=offer.substitution_reason||(!isComparable(item,offer)?'Drugačno ali neznano pakiranje':'');
- const record=offer.lastKnown?'Zadnja znana cena · '+new Date(offer.checked_at).toLocaleDateString('sl-SI'):
+ const record=offer.lastKnown?'Zabeleženo '+new Date(offer.checked_at).toLocaleDateString('sl-SI')+' · Današnja razpoložljivost ni potrjena':
    effective?.price_status==='unverified'?'Nepotrjena cena':'';
  const hints=[reason===title?'':reason,record,offer.promotion_note||'',offer.coupon_condition||''].filter(Boolean);
  if(hints.length){
@@ -459,7 +460,7 @@ function selected(item,store){
  const id=useLidlPlus?wanted.slice(lidlPlusChoice.length):wanted;
  const chosen=id&&offerRows(item,store).find(o=>offerId(o)===id||legacyOfferId(o)===id||previousOfferId(o)===id);
  const preferred=genericBeer(item)&&choices.beerBrand?exact.find(o=>beerBrand(o)===choices.beerBrand):null;
- const saved=hoferNotebookRows(item,store).find(o=>o.lastKnownForBasket&&isComparable(item,o));
+ const saved=archiveRows(item,store).find(o=>o.lastKnownForBasket&&isComparable(item,o));
  return (useLidlPlus?offerForQuantity(chosen,item,true):null)||offerForQuantity(chosen,item)||preferred||exact[0]||includedReceiptPrice(item,store)||saved;
 }
 function includedReceiptPrice(item,store){
@@ -678,7 +679,7 @@ function showView(focus=false){
  $('overviewTools').hidden=view!=='overview';
  if(view==='prices'){
    void refreshCoupons();
-   void refreshHoferNotebook();
+   void refreshRetailerArchive();
  }
  if(location.hash==='#nastavitve'){
    $('connectionSettings').open=true;
@@ -783,7 +784,7 @@ function renderStoreProduct(item,store){
    const unitPrice=quantityPrice(offer);
    const status=offer.lidl_plus_selected?'Lidl Plus · '+lidlPlusDates(offer.lidl_plus)
      :offer.eligible_for_basket===true?'✓ Potrjena ponudba'
-     :offer.lastKnown?'Zadnja znana cena'
+     :offer.lastKnown?'Zadnja znana cena · preveri razpoložljivost'
      :offer.price_status==='current'?'Aktualna ponudba – informativno':'⚠ Nepotrjena cena – informativno';
    line.innerHTML=`<div class="offer">
      <div style="flex:1">
@@ -880,33 +881,33 @@ manualButton.onclick=()=>{
 };
 card.append(manualButton);
 const bottom=document.createElement('div');bottom.className='total row';bottom.innerHTML=`<span>${r.missing.length?'Delni seštevek':r.discount?'Ocenjeno plačilo s kuponom':r.unverified.length?'Informativni seštevek':'Skupaj'}</span><span>${pending.length&&(r.total>0||!r.missing.length)?money(r.total):'Ni podatkov'}</span>`;card.append(bottom);if(r.unverified.length){const caution=document.createElement('p');caution.className='warn';caution.style.fontSize='12px';caution.textContent='Nepotrjene cene: '+r.unverified.join(', ')+'. Preveri v trgovini.';card.append(caution)}if(r.missing.length){const note=document.createElement('p');note.className='warn';note.style.fontSize='12px';note.textContent='Manjka: '+r.missing.join(', ');card.append(note)}root.append(card)} }
-async function refreshHoferNotebook(){
+async function refreshRetailerArchive(){
  const url=localStorage.getItem('cn_sb_url'),key=localStorage.getItem('cn_sb_key');
  const queries=[...new Set(pendingItems().map(item=>item.name).filter(name=>name.length>=2&&name.length<=100))];
  if(!url||!isPublicSupabaseKey(key||'')||!queries.length)return;
  const signature=JSON.stringify([url,key,queries]);
- if(hoferNotebookRequest?.signature===signature&&Date.now()<hoferNotebookRequest.expires)return;
+ if(archiveRequest?.signature===signature&&Date.now()<archiveRequest.expires)return;
  const request={signature,expires:Infinity};
- hoferNotebookRequest=request;
- hoferNotebook=new Map();
+ archiveRequest=request;
+ retailerArchive=new Map();
  try{
    const results=[];
    for(let start=0;start<queries.length;start+=20){
      const response=await fetch(url.replace(/\/$/,'')+'/functions/v1/search-prices',{
        method:'POST',headers:{'Content-Type':'application/json',apikey:key,Authorization:'Bearer '+key},
-       body:JSON.stringify({action:'hofer-notebook',queries:queries.slice(start,start+20)}),signal:AbortSignal.timeout(7000)
+       body:JSON.stringify({action:'retailer-archive',queries:queries.slice(start,start+20)}),signal:AbortSignal.timeout(7000)
      });
-     if(hoferNotebookRequest!==request)return;
+     if(archiveRequest!==request)return;
      if(!response.ok)throw Error('HTTP '+response.status);
      const data=await response.json();
      if(!Array.isArray(data.results))throw Error('Manjkajo rezultati Beležnice');
      results.push(...data.results);
    }
-   if(hoferNotebookRequest!==request)return;
-   hoferNotebook=new Map(results.map(({query,offers})=>[query,Array.isArray(offers)?offers:[]]));
+   if(archiveRequest!==request)return;
+   retailerArchive=new Map(results.map(({query,offers})=>[query,Array.isArray(offers)?offers:[]]));
    request.expires=Date.now()+5*60000;
  }catch{
-   if(hoferNotebookRequest!==request)return;
+   if(archiveRequest!==request)return;
    request.expires=0;
  }
  render();
@@ -1379,7 +1380,7 @@ $('save').onclick=()=>{
  }
  localStorage.setItem('cn_sb_url',url);
  localStorage.setItem('cn_sb_key',key);
- couponRefresh=0;couponInfo={};hoferNotebookRequest=null;hoferNotebook=new Map();
+ couponRefresh=0;couponInfo={};archiveRequest=null;retailerArchive=new Map();
  $('configState').textContent='Povezava je shranjena v tem brskalniku.';
 };
 $('sburl').value=localStorage.getItem('cn_sb_url')||'';
