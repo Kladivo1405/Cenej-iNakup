@@ -939,15 +939,11 @@ async function hoferCategoryLinks(url:string,first:string){
 
 // SPAR search HTML streams Next.js records. Parse data only and use the detail
 // page's EUR Offer for the price rather than the search card's promotion fields.
-function sparProductPaths(html:string,q:string):string[] {
+function* sparProducts(html:string):Generator<Record<string,unknown>> {
   const chunks:string[]=[];
   for(const match of html.matchAll(/<script>self\.__next_f\.push\(\[1,("(?:[^"\\]|\\.)*")\]\)<\/script>/g)){
     chunks.push(JSON.parse(match[1]));
   }
-  const paths=new Set<string>();
-  const milk=productType(q)==="milk";
-  const requested=parseQuantity(q);
-  const fat=q.match(/(\d+(?:[,.]\d+)?)\s*%/)?.[1]?.replace(",",".");
   let models=0;
   for(const line of chunks.join("").split("\n")){
     const record=line.match(/^[a-f0-9]+:([\[{].*)$/);
@@ -968,17 +964,25 @@ function sparProductPaths(html:string,q:string):string[] {
       }
       models++;
       if(p.isAvailable!==true||typeof p.name!=="string"||typeof p.slug!=="string"||!/^[a-z0-9-]+$/.test(p.slug))continue;
-      if(milk){
-        const actual=parseQuantity(p.name);
-        const actualFat=p.name.match(/(\d+(?:[,.]\d+)?)\s*%/)?.[1]?.replace(",",".");
-        if(requested&&actual&&!sameQuantity(requested,actual))continue;
-        if(fat&&actualFat&&Number(fat)!==Number(actualFat))continue;
-      }
-      paths.add("/p/"+p.slug);
+      yield p;
     }
   }
- if(!chunks.length||(!models&&html.includes("CatalogProductModel"))){
-    throw new Error("SPAR: neprepoznan izpis kataloga");
+  if(!chunks.length||(!models&&html.includes("CatalogProductModel")))throw new Error("SPAR: neprepoznan izpis kataloga");
+}
+function sparProductPaths(html:string,q:string):string[]{
+  const paths=new Set<string>();
+  const milk=productType(q)==="milk";
+  const requested=parseQuantity(q);
+  const fat=q.match(/(\d+(?:[,.]\d+)?)\s*%/)?.[1]?.replace(",",".");
+  for(const p of sparProducts(html)){
+    const name=String(p.name);
+    if(milk){
+      const actual=parseQuantity(name);
+      const actualFat=name.match(/(\d+(?:[,.]\d+)?)\s*%/)?.[1]?.replace(",",".");
+      if(requested&&actual&&!sameQuantity(requested,actual))continue;
+      if(fat&&actualFat&&Number(fat)!==Number(actualFat))continue;
+    }
+    paths.add("/p/"+p.slug);
   }
   return [...paths];
 }
@@ -1730,7 +1734,30 @@ async function importHoferCatalogue(token:string){
  if(!observations)throw new Error("V letaku ni prepoznanih cen");
  return {source:edition.source,pages:edition.pages,observations,stored};
 }
-async function catalogueImportResponse(token:unknown,store:"Lidl"|"Hofer",part?:{edition:HoferEdition;start:number}){
+async function importSparCategory(){
+ const base="https://online.spar.si";
+ const sitemap=await fetchPublic(base+"/sitemap-categories.xml");
+ if(!sitemap.ok)throw new Error("SPAR sitemap HTTP "+sitemap.status);
+ const urls=[...new Set([...((await sitemap.text()).matchAll(/<loc>\s*(https:\/\/online\.spar\.si\/ca\/[a-zA-Z0-9/-]+)\s*<\/loc>/g))].map(match=>match[1]))].sort();
+ const leaves=urls.filter(url=>!urls.some(other=>other!==url&&other.split("/").at(-1)?.startsWith(url.split("/").at(-1)+"-")));
+ if(!leaves.length)throw new Error("SPAR: prazen seznam kategorij");
+ const slot=Math.floor(Date.now()/300000);
+ const source=leaves[slot%leaves.length];
+ const response=await fetchPublic(source);
+ if(!response.ok)throw new Error("SPAR category HTTP "+response.status);
+ const offers=new Map<string,PriceOffer>();
+ for(const p of sparProducts(await response.text())){
+   if(typeof p.price!=="number"||p.price<=0)continue;
+   const url=base+"/p/"+p.slug;
+   const weight=p.unit==="KG"?"1 kg":String(p.description??"").match(/Neto količina<\/h3>\s*<p>([^<]*)<\/p>/i)?.[1];
+   const offer=makeOffer({store:"Spar",name:p.name,brand:p.brand,price:p.price,weight,
+     image:Array.isArray(p.photosUrl)?p.photosUrl[0]:null,url,source:url});
+   if(offer)offers.set(url,offer);
+ }
+ return {source,offers:offers.size,stored:await storeNotebookOffers([...offers.values()])};
+}
+
+async function catalogueImportResponse(token:unknown,store:"Lidl"|"Hofer"|"Spar",part?:{edition:HoferEdition;start:number}){
  const denied=()=>new Response(JSON.stringify({error:"Uvoz ni dovoljen."}),{status:403,headers:jsonHeaders});
  if(typeof token!=="string"||!/^[a-f0-9]{64}$/.test(token))return denied();
  const connection=warehouseConnection();
@@ -1740,6 +1767,7 @@ async function catalogueImportResponse(token:unknown,store:"Lidl"|"Hofer",part?:
  });
  if(!authorized.ok||await authorized.json()!==true)return denied();
  try{
+  if(store==="Spar")return new Response(JSON.stringify(await importSparCategory()),{headers:jsonHeaders});
   if(part){
    const {edition,start}=part;
    if(!edition||!/^https:\/\/view\.publitas\.com\/96384\/\d+\/pdfs\/[\da-f-]+\.pdf(?:\?|$)/.test(edition.pdf)||
@@ -1824,6 +1852,7 @@ async function handleSearch(req:Request){
   if(req.method!=="POST")return new Response(JSON.stringify({error:"POST required"}),{status:405,headers:jsonHeaders});
   const body=await req.json();
   if(body.action==="coupons")return await couponResponse();
+  if(body.action==="import-spar-category")return await catalogueImportResponse(body.token,"Spar");
   if(body.action==="import-lidl-catalogue")return await catalogueImportResponse(body.token,"Lidl");
   if(body.action==="import-hofer-pages")return await catalogueImportResponse(body.token,"Hofer",{edition:body.edition,start:body.start});
   if(body.action==="import-hofer-catalogue")return await catalogueImportResponse(body.token,"Hofer");
