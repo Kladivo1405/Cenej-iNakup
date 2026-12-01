@@ -53,7 +53,13 @@ async function syncAccount(user) {
   if(sharedEditor)selectEditor(null,activeList().items);
   account = user;
   priceAdmin=false;
-  byId('manualPrices').hidden=byId('adminBadge').hidden=true;
+  byId('adminBadge').hidden=true;
+  byId('manualPrices').hidden=byId('priceInbox').hidden=!user;
+  byId('priceInbox').open=false;
+  byId('inboxRows').replaceChildren();
+  byId('inboxStatus').textContent=byId('manualStatus').textContent='';
+  byId('manualHint').textContent='Predlog in odločitev najdeš v predalu za cene.';
+  byId('manualPriceForm').querySelector('button').textContent='Pošlji v potrditev';
   render();
   if(user)void refreshAdmin(user.id);
   window.dispatchEvent(new Event('cn-notebook-account'));
@@ -95,11 +101,13 @@ async function refreshAdmin(id){
     const allowed=await query(client.rpc('is_price_admin'));
     if(account?.id!==id || allowed!==true)return;
     priceAdmin=true;
+    byId('manualHint').textContent='Cena se objavi neposredno v ceniku trgovca.';
+    byId('manualPriceForm').querySelector('button').textContent='Objavi ceno';
     byId('manualPrices').hidden=byId('adminBadge').hidden=false;
     render();
     const rows=localNotebookPrices();
     if(rows.length){
-      const {syncPrices}=await import('./price-notebook.js?v=0.24');
+      const {syncPrices}=await import('./price-notebook.js?v=0.25');
       if(account?.id!==id)return;
       if(await syncPrices(rows)){
         manualRequest=null;

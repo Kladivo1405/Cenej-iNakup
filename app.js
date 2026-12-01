@@ -839,7 +839,7 @@ $('newListForm').onsubmit=async event=>{
    if(button.disabled)return;
    button.disabled=true;
    try{
-     const {createWithMember}=await import('./shared-lists.js?v=0.24');
+     const {createWithMember}=await import('./shared-lists.js?v=0.25');
      await createWithMember(name,email);
      form.reset();$('shareNewList').open=false;$('createList').open=false;
    }catch(error){$('newListStatus').textContent=error.message;}
@@ -1000,7 +1000,7 @@ manualButton.onclick=()=>{
  $('manualStore').value=r.store;
  $('manualName').focus();
 };
-if(priceAdmin)card.append(manualButton);
+if(!$('manualPrices').hidden)card.append(manualButton);
 const bottom=document.createElement('div');bottom.className='total row';bottom.innerHTML=`<span>${r.missing.length?'Delni seštevek':r.discount?'Ocenjeno plačilo s kuponom':r.unverified.length?'Informativni seštevek':'Skupaj'}</span><span>${pending.length&&(r.total>0||!r.missing.length)?money(r.total):'Ni podatkov'}</span>`;card.append(bottom);if(r.unverified.length){const caution=document.createElement('p');caution.className='warn';caution.style.fontSize='12px';caution.textContent='Nepotrjene cene: '+r.unverified.join(', ')+'. Preveri v trgovini.';card.append(caution)}if(r.missing.length){const note=document.createElement('p');note.className='warn';note.style.fontSize='12px';note.textContent='Manjka: '+r.missing.join(', ');card.append(note)}root.append(card)} }
 async function refreshRetailerArchive(){
  const url=localStorage.getItem('cn_sb_url'),key=localStorage.getItem('cn_sb_key');
@@ -1039,7 +1039,7 @@ async function loadManualPrices(){
  if(manualRequest?.signature===signature && Date.now()<manualRequest.expires)return;
  const request={signature,expires:Infinity};manualRequest=request;
  try{
-   const db=await (await import('./shared-lists.js?v=0.24')).connect();
+   const db=await (await import('./shared-lists.js?v=0.25')).connect();
    const prices=[];
    for(let i=0;i<names.length;i+=100){
      const {data,error}=await db.rpc('list_manual_prices',{names:names.slice(i,i+100)});
@@ -1247,7 +1247,7 @@ async function recognizeReceipt(file,store){
  finally{await worker.terminate()}
 }
 async function recognizeReceiptWithAI(file,store){
- const {connect}=await import('./shared-lists.js?v=0.24');
+ const {connect}=await import('./shared-lists.js?v=0.25');
  const client=await connect();
  const {data:{session},error}=await client.auth.getSession();
  if(error||!session)throw new Error('Za branje z AI se prijavi v razdelku Moj račun.');
@@ -1331,7 +1331,7 @@ function initReceiptImport(){
      mode.disabled=store.disabled=image.disabled=false;
    }
  };
- $('receiptForm').onsubmit=event=>{
+ $('receiptForm').onsubmit=async event=>{
    event.preventDefault();
    if(review.hidden)return;
    saveStatus.textContent='';
@@ -1375,20 +1375,32 @@ function initReceiptImport(){
      saveStatus.textContent='Označi vsaj eno postavko.';
      return;
    }
+   let receiptMessage='';
    if(accepted.length){
-     try{savePrices(accepted.map(item=>item.entry))}
+     const entries=accepted.map(item=>item.entry);
+     try{savePrices(entries,false)}
      catch{saveStatus.textContent='Shranjevanje v brskalnik ni uspelo. Postavke so še na voljo za urejanje.';return}
+     const save=$('receiptForm').querySelector('button[type=submit]');
+     save.disabled=true;
+     try{
+       const {syncPrices}=await import('./price-notebook.js?v=0.25');
+       if(await syncPrices(entries)){
+         receiptMessage='Shranjeno v skupni cenik trgovca: '+entries.length+'.';
+         manualRequest=null;void loadManualPrices();
+       }else receiptMessage='Shranjeno na napravi. Za objavo se prijavi in izberi prenos cen iz naprave.';
+     }catch{receiptMessage='Shranjeno na napravi. Prenos v cenik ni uspel. Ponovi ga z gumbom za prenos cen iz naprave.'}
+     finally{save.disabled=false}
    }
    if(invalidCount){
      for(const {row} of accepted)row.remove();
-     const message=(accepted.length?'Shranjene postavke: '+accepted.length+'. ':'')+'Za pregled: '+invalidCount+'. Popravi označena polja.';
+     const message=(receiptMessage?receiptMessage+' ':'')+'Za pregled: '+invalidCount+'. Popravi označena polja.';
      status.textContent=saveStatus.textContent=message;
      firstError.focus();
    }else{
      rows.replaceChildren();
      date.value='';
      review.hidden=true;
-     status.textContent='Shranjene postavke v tem profilu: '+accepted.length+'.';
+     status.textContent=receiptMessage;
      status.focus();
    }
    if(accepted.length)render();
@@ -1510,7 +1522,7 @@ function initProfiles(){
  for(const store of STORES)$('manualStore').add(new Option(store,store));
  $('manualPriceForm').onsubmit=async event=>{
    event.preventDefault();
-   if(!priceAdmin)return;
+   if($('manualPrices').hidden)return;
    const store=$('manualStore').value,name=$('manualName').value.trim(),unit=$('manualUnit').value.trim();
    const price=numericPrice({price:$('manualPrice').value});
    if(!STORES.includes(store)||!receiptName(name)||price===null||(unit&&!amount(unit))){
@@ -1521,13 +1533,18 @@ function initProfiles(){
    const submit=event.currentTarget.querySelector('button');
    submit.disabled=true;
    try{
-     const {syncPrices}=await import('./price-notebook.js?v=0.24');
-     if(!await syncPrices([row]))throw Error();
-     savePrices([row],false);manualRequest=null;void loadManualPrices();
-   }catch{$('manualStatus').textContent='Shranjevanje ni uspelo. Preveri povezavo in skrbniško prijavo.';return}
+     const {syncPrices,submitProposal}=await import('./price-notebook.js?v=0.25');
+     if(priceAdmin){
+       if(!await syncPrices([row]))throw Error();
+       savePrices([row],false);manualRequest=null;void loadManualPrices();
+       $('manualStatus').textContent='Cena je shranjena v ceniku trgovca.';
+     }else{
+       await submitProposal(row);
+       $('manualStatus').textContent='Predlog je shranjen. Odločitev najdeš pod Seznami → Predal za cene.';
+     }
+   }catch{$('manualStatus').textContent='Shranjevanje ni uspelo. Preveri povezavo in prijavo.';return}
    finally{submit.disabled=false}
    $('manualName').value=$('manualUnit').value=$('manualPrice').value='';
-   $('manualStatus').textContent='Cena je shranjena v ceniku trgovca.';
    render();
  };
 }
