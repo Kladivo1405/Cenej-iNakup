@@ -939,13 +939,36 @@ async function hoferCategoryLinks(url:string,first:string){
 
 // SPAR search HTML streams Next.js records. Parse data only and use the detail
 // page's EUR Offer for the price rather than the search card's promotion fields.
+// React Flight text records can contain newlines and end directly before the
+// next JSON record. Their hexadecimal length counts UTF-8 bytes.
+function* sparFlightRecords(stream:string){
+  const bytes=new TextEncoder().encode(stream);
+  const decoder=new TextDecoder();
+  let start=0;
+  while(start<bytes.length){
+    const colon=bytes.indexOf(58,start);
+    if(colon<0)return;
+    if(bytes[colon+1]===84){
+      const comma=bytes.indexOf(44,colon+2);
+      if(comma<0)return;
+      const length=decoder.decode(bytes.subarray(colon+2,comma));
+      if(!/^[a-f0-9]+$/i.test(length))return;
+      start=comma+1+parseInt(length,16);
+      continue;
+    }
+    const newline=bytes.indexOf(10,colon+1);
+    const end=newline<0?bytes.length:newline;
+    yield decoder.decode(bytes.subarray(start,end));
+    start=end+1;
+  }
+}
 function* sparProducts(html:string):Generator<Record<string,unknown>> {
   const chunks:string[]=[];
   for(const match of html.matchAll(/<script>self\.__next_f\.push\(\[1,("(?:[^"\\]|\\.)*")\]\)<\/script>/g)){
     chunks.push(JSON.parse(match[1]));
   }
   let models=0;
-  for(const line of chunks.join("").split("\n")){
+  for(const line of sparFlightRecords(chunks.join(""))){
     const record=line.match(/^[a-f0-9]+:([\[{].*)$/);
     if(!record||!line.includes('"CatalogProductModel"'))continue;
     let root:unknown;
