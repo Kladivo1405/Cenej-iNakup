@@ -25,15 +25,17 @@ let receiptHistory=readProfile(receiptKey,[]),preferences=readProfile(preference
 function loadListState(){
  return readProfile(listsKey,{activeId:'default',lists:[{id:'default',name:'Moj nakupovalni listek',items:readProfile(itemsKey,[])}]});
 }
-let listState=loadListState();
+let listState=loadListState(), sharedEditor=null, editorRevision=0;
 const activeList=()=>listState.lists.find(list=>list.id===listState.activeId)||listState.lists[0];
 let includeUnverified=readProfile(infoKey,false),items=activeList().items,choices=readProfile(choicesKey,{});
 const pendingItems=()=>items.filter(item=>!item.bought);
 let offers={},alternatives={},upcoming={},sources={},sourcesByItem={},failures={},busy=false;
 let retailerArchive=new Map(),archiveRequest=null;
 const persist=()=>{
- activeList().items=items;
- writeProfile(listsKey,listState);
+ if(!sharedEditor){
+   activeList().items=items;
+   writeProfile(listsKey,listState);
+ }
  writeProfile(choicesKey,choices);
 };
 const normalize=s=>String(s||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9%,.]+/g,' ').trim();
@@ -470,12 +472,24 @@ function includedReceiptPrice(item,store){
 function legacyOfferId(o){return String(o.url||'')+'|'+nameOf(o)+'|'+numericPrice(o)+'|'+String(o.unit||'')}
 function previousOfferId(o){return JSON.stringify([o.url||nameOf(o),o.unit||''])}
 function offerId(o){return JSON.stringify([o.url||'',normalize(nameOf(o)),o.unit||''])}
-function add(){const name=$('newItem').value.trim();if(!name)return;const existing=items.find(item=>choiceKey(item,'')===choiceKey({name},''));
+function add(){const name=$('newItem').value.trim();if(!name)return;
+ if(sharedEditor){
+   const input=$('newItem'), editor=sharedEditor;
+   input.value='';renderSuggestions();
+   void editShared('add', {name}).then(saved=>{
+     if(sharedEditor!==editor)return;
+     if(saved)rememberProduct(name);
+     else if(!input.value)input.value=name;
+     renderSuggestions();
+   });
+   return;
+ }
+ const existing=items.find(item=>choiceKey(item,'')===choiceKey({name},''));
  if(existing){existing.qty++;existing.bought=false;}
  else items.push({id:(crypto.randomUUID?crypto.randomUUID():String(Date.now()+Math.random())),name,qty:1});
  rememberProduct(name);$('newItem').value='';renderSuggestions();persist();render()}
-function modify(id,delta){items=items.map(i=>i.id===id?{...i,qty:Math.max(1,i.qty+delta)}:i);persist();render()}
-function remove(id){items=items.filter(i=>i.id!==id);delete offers[id];delete alternatives[id];delete upcoming[id];persist();render()}
+function modify(id,delta){if(sharedEditor)return editShared('quantity',{id,delta});items=items.map(i=>i.id===id?{...i,qty:Math.max(1,i.qty+delta)}:i);persist();render()}
+function remove(id){if(sharedEditor)return editShared('remove',{id});items=items.filter(i=>i.id!==id);delete offers[id];delete alternatives[id];delete upcoming[id];persist();render()}
 const couponSources={
  Spar:'https://www.spar.si/promocije-in-projekti/aktualne-promocije',
  Mercator:'https://www.mercator.si/akcije-in-ugodnosti/novo-ta-vikend-dobite-vec/',
@@ -697,10 +711,26 @@ function checkCouponClock(){
 }
 document.addEventListener('visibilitychange',checkCouponClock);
 setInterval(checkCouponClock,60000);
-function openList(id){
- if(busy)return;
- listState.activeId=id;
- items=activeList().items;
+async function editShared(operation, args){
+ const editor=sharedEditor;
+ try{
+   await editor.change(operation,args);
+   return true;
+ }catch(error){
+   if(editor===sharedEditor){
+     $('editorStatus').textContent=error.message||'Spremembe ni bilo mogoče shraniti.';
+     render();
+   }
+   return false;
+ }
+}
+function selectEditor(editor,rows){
+ sharedEditor=editor;
+ items=rows;
+ editorRevision++;
+ busy=false;
+ $('editorStatus').textContent='';
+ $('sources').textContent='Še ni iskanja.';
  offers={};alternatives={};upcoming={};sources={};sourcesByItem={};failures={};
  for(const store of STORES)delete couponSelections[store];
  openStore=null;
@@ -708,8 +738,12 @@ function openList(id){
  $('priceSettings').hidden=true;
  $('newItem').value='';
  renderSuggestions();
- persist();
  render();
+}
+function openList(id){
+ listState.activeId=id;
+ selectEditor(null,activeList().items);
+ persist();
  location.hash='listek';
 }
 function updateProgress(element,rows){
@@ -731,7 +765,7 @@ function renderShoppingLists(){
    card.onclick=()=>openList(list.id);
    container.append(card);
  }
- $('listHeading').textContent=current.name;
+ $('listHeading').textContent=sharedEditor?.name||current.name;
  updateProgress($('editorProgress'),items);
 }
 $('shareNewList').ontoggle=()=>{
@@ -751,7 +785,7 @@ $('newListForm').onsubmit=async event=>{
    if(button.disabled)return;
    button.disabled=true;
    try{
-     const {createWithMember}=await import('./shared-lists.js?v=0.21');
+     const {createWithMember}=await import('./shared-lists.js?v=0.22');
      await createWithMember(name,email);
      form.reset();$('shareNewList').open=false;$('createList').open=false;
    }catch(error){$('newListStatus').textContent=error.message;}
@@ -875,6 +909,7 @@ function render(){
    check.checked=Boolean(i.bought);
    check.dataset.itemId=i.id;
    check.onchange=()=>{
+     if(sharedEditor){void editShared('check',{id:i.id,bought:check.checked});return;}
      i.bought=check.checked;persist();render();
      Array.from(list.querySelectorAll('input')).find(input=>input.dataset.itemId===i.id)?.focus({preventScroll:true});
    };
@@ -932,6 +967,7 @@ async function refreshRetailerArchive(){
  render();
 }
 async function search(itemToRetry){
+ const revision=editorRevision;
  const requested=itemToRetry?[itemToRetry]:pendingItems();
  if(busy||!requested.length)return;
  const url=localStorage.getItem('cn_sb_url'),key=localStorage.getItem('cn_sb_key');
@@ -961,6 +997,7 @@ async function search(itemToRetry){
      });
      if(!response.ok)throw Error('HTTP '+response.status);
      const data=await response.json();
+     if(revision!==editorRevision)return;
      offers[item.id]=Array.isArray(data.offers)?data.offers:[];
      alternatives[item.id]=Array.isArray(data.alternatives)?data.alternatives:[];
      upcoming[item.id]=Array.isArray(data.upcoming)?data.upcoming:[];
@@ -968,6 +1005,7 @@ async function search(itemToRetry){
      Object.assign(sources,sourcesByItem[item.id]);
      count+=offers[item.id].length+alternatives[item.id].length;
    }catch(error){
+     if(revision!==editorRevision)return;
      offers[item.id]=[];
      failures[item.id]=String(error.message||error);
    }
@@ -1097,7 +1135,7 @@ async function recognizeReceipt(file,store){
  finally{await worker.terminate()}
 }
 async function recognizeReceiptWithAI(file,store){
- const {connect}=await import('./shared-lists.js?v=0.21');
+ const {connect}=await import('./shared-lists.js?v=0.22');
  const client=await connect();
  const {data:{session},error}=await client.auth.getSession();
  if(error||!session)throw new Error('Za branje z AI se prijavi v razdelku Moj račun.');
@@ -1309,6 +1347,7 @@ function profileReady(){
 function switchProfile(id){
  if(!profileReady())return;
  localStorage.setItem(activeProfileKey,JSON.stringify(id));
+ sharedEditor=null;editorRevision++;
  activeProfile=id;
  listState=loadListState();
  items=activeList().items;
@@ -1382,7 +1421,7 @@ initProfiles();
 if(new URLSearchParams(location.search).has('povabilo')||location.hash.startsWith('#povabilo=')||sessionStorage.getItem('cn_pending_shared_invite'))$('sharedTools').open=true;
 showView();
 initReceiptImport();
-$('infoMode').checked=includeUnverified;$('infoMode').onchange=e=>{includeUnverified=e.target.checked;writeProfile(infoKey,includeUnverified);render()};$('productForm').onsubmit=event=>{event.preventDefault();add();$('newItem').focus()};$('refresh').onclick=()=>search();$('clear').onclick=()=>{if(confirm('Izbrišem vse postavke na tem seznamu?')){for(const item of [...items])for(const store of STORES)delete choices[legacyChoiceKey(item,store)];items=[];offers={};alternatives={};upcoming={};sourcesByItem={};failures={};persist();render()}};
+$('infoMode').checked=includeUnverified;$('infoMode').onchange=e=>{includeUnverified=e.target.checked;writeProfile(infoKey,includeUnverified);render()};$('productForm').onsubmit=event=>{event.preventDefault();add();$('newItem').focus()};$('refresh').onclick=()=>search();$('clear').onclick=()=>{if(confirm('Izbrišem vse postavke na tem seznamu?')){if(sharedEditor)return editShared('clear',{ids:items.map(item=>item.id)});for(const item of [...items])for(const store of STORES)delete choices[legacyChoiceKey(item,store)];items=[];offers={};alternatives={};upcoming={};sourcesByItem={};failures={};persist();render()}};
 function isPublicSupabaseKey(key){
  if(/^sb_publishable_[A-Za-z0-9_-]+$/.test(key))return true;
  try{
