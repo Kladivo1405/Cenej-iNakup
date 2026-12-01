@@ -1298,6 +1298,10 @@ function familyAlternatives(query:string):Substitution[]{
 
 
 function productSubstitution(query:string):Substitution|null{
+ if(norm(query)==="papirnate brisace")return {
+   query:"Kuhinjske brisače",reason:"Kuhinjske papirnate brisače",
+   rank:o=>/\b(?:list|rol)\w*/.test(norm(o.unit??""))?0.25:Infinity
+ };
  if(breadRoll(query)&&norm(query)!=="strucka")return {
    query:"Štručka",reason:"Druga vrsta ali pakiranje štručke",rank:o=>breadRoll(o.name)?0.35:Infinity
  };

@@ -1,0 +1,30 @@
+create extension if not exists pg_trgm with schema extensions;
+create index product_offers_public_name_trgm on public.product_offers using gin
+  (public.notebook_search_text(product_name || ' ' || coalesce(brand,'')) extensions.gin_trgm_ops)
+  where source_kind in ('website','catalogue') and price_kind='public';
+
+create or replace function public.retailer_archive_candidates(p_search text)
+returns table(retailer_id text, product_name text, brand text, packaging text, price_eur numeric,
+  price_kind text, price_status text, valid_from date, valid_until date, recorded_at timestamptz,
+  source_url text, image_url text)
+language sql stable security invoker set search_path = '' as $$
+  with latest as (
+    select distinct on (o.retailer_id, o.product_name, o.brand, o.packaging, o.product_variant)
+      o.retailer_id, o.product_name, o.brand, o.packaging, o.price_eur, o.price_kind, o.price_status,
+      o.valid_from, o.valid_until, o.checked_at, coalesce(o.product_url,o.source_url) as url, o.image_url
+    from public.product_offers o
+    where length(p_search) between 2 and 100 and o.source_kind in ('website','catalogue')
+      and o.price_kind='public' and (o.valid_from is null or o.valid_from <= (now() at time zone 'Europe/Ljubljana')::date)
+      and (o.price_status <> 'upcoming' or o.valid_from is not null)
+      and public.notebook_search_text(o.product_name || ' ' || coalesce(o.brand,'')) like '%' || public.notebook_search_text(p_search) || '%'
+    order by o.retailer_id,o.product_name,o.brand,o.packaging,o.product_variant,o.checked_at desc,o.id desc
+  ), ranked as (
+    select latest.*,row_number() over(partition by latest.retailer_id order by checked_at desc,latest.product_name,latest.packaging) as position
+    from latest
+  )
+  select ranked.retailer_id,ranked.product_name,ranked.brand,ranked.packaging,ranked.price_eur,ranked.price_kind,ranked.price_status,
+    ranked.valid_from,ranked.valid_until,ranked.checked_at,ranked.url,ranked.image_url
+  from ranked where position<=60 order by ranked.retailer_id,position;
+$$;
+revoke all on function public.retailer_archive_candidates(text) from public,anon,authenticated;
+grant execute on function public.retailer_archive_candidates(text) to service_role;
