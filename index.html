@@ -66,6 +66,12 @@ input::placeholder{color:#a4b0a6}
 #overviewView details.card>summary{cursor:pointer;font-weight:700}
 #listCards,#sharedCards{display:grid;gap:12px;margin-bottom:16px}
 .list-card{display:grid;gap:10px;text-align:left;background:#1d2a21;color:#edf5ee;border:1px solid #37493b;border-radius:16px;padding:15px 18px}
+.list-actions-wrap{position:relative}
+.list-actions-wrap>.list-card{width:100%;padding-right:60px;user-select:none;-webkit-touch-callout:none}
+.list-menu{position:absolute;top:8px;right:8px;width:44px;height:44px;background:transparent;color:inherit}
+.list-card small{color:var(--muted);overflow-wrap:anywhere}
+#deleteListDialog{padding:20px;max-width:380px}
+#deleteListDialog h2{overflow-wrap:anywhere}
 .list-card:hover{background:#26392a}
 .list-card strong{font-size:19px;overflow-wrap:anywhere}
 .list-progress{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:10px;margin-bottom:13px;color:#dceade;font-size:13px}
@@ -212,9 +218,13 @@ input::placeholder{color:#a4b0a6}
 </div>
 </section>
 <p class="muted" style="text-align:center;font-size:12px">v0.16 · Vir in datum preverjanja nista dokaz, da cena še velja. Pred nakupom preveri ponudbo pri trgovcu.</p>
+<dialog id="deleteListDialog" class="offer-dialog" aria-labelledby="deleteListTitle" aria-describedby="deleteListNote">
+<h2 id="deleteListTitle"></h2><p id="deleteListNote"></p>
+<div class="row"><button id="cancelDeleteList" class="light" autofocus>Prekliči</button><button id="confirmDeleteList" class="delete">Izbriši listek</button></div>
+<p id="deleteListError" role="status"></p></dialog>
 <dialog id="offerDialog" class="offer-dialog" aria-labelledby="offerHeading">
  <div class="picker-head"><div class="row"><div><small id="offerStore"></small><h2 id="offerHeading"></h2></div><button id="offerClose" type="button" class="light" aria-label="Zapri ponudbe">Zapri</button></div>
  <div class="picker-controls"><label>Razvrsti <select id="offerSort"><option value="promotion">Najprej akcije</option><option value="unit">Cena na enoto</option><option value="price">Cena pakiranja</option></select></label><button id="offerReset" type="button" class="light">Samodejna izbira</button></div></div>
  <div id="offerGroups"></div>
 </dialog>
-</main><script src="./vendor/supabase/supabase.js"></script><script src="./app.js?v=0.22"></script><script type="module" src="./shared-lists.js?v=0.22"></script><script type="module" src="./price-notebook.js?v=0.22"></script></body></html>
+</main><script src="./vendor/supabase/supabase.js"></script><script src="./app.js?v=0.23"></script><script type="module" src="./shared-lists.js?v=0.23"></script><script type="module" src="./price-notebook.js?v=0.23"></script></body></html>

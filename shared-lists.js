@@ -93,7 +93,7 @@ function hideLink() {
 
 async function refreshLists(onlyChanges=false) {
   const revision = generation;
-  const results = await query(client.from('shared_lists').select('id,name,owner_id').order('created_at'));
+  const results = await query(client.rpc('my_shared_list_cards'));
   if (revision !== generation || !account) return;
   if(onlyChanges && JSON.stringify(lists)===JSON.stringify(results))return;
   lists = results;
@@ -104,9 +104,17 @@ async function refreshLists(onlyChanges=false) {
     const button=document.createElement('button');
     button.type='button';
     button.className='list-card';
-    button.textContent=list.name+' · Skupni listek';
+    const title=document.createElement('strong'),members=document.createElement('small');
+    title.textContent=list.name;
+    members.textContent=list.other_members.length?'Deliš z: '+list.other_members.join(', '):'Skupni listek · Za zdaj samo ti';
+    button.append(title,members);
     button.onclick=action(async()=>{ await enterEditor(list); });
-    cards.append(button);
+    if(list.owner_id===account.id){
+      cards.append(listActions(button,list.name,'Skupni listek in njegove postavke bodo izbrisani za vse člane.',async()=>{
+        await query(client.from('shared_lists').delete().eq('id',list.id).select('id').single());
+        await refreshLists();
+      }));
+    }else cards.append(button);
   }
   const select = byId('sharedSelect');
   select.replaceChildren(...lists.map(list => new Option(list.name, list.id)));
@@ -151,7 +159,7 @@ async function refreshMembers() {
       if (revision !== generation) return;
       hideLink();
       status(removed ? 'Dostop je odvzet. Neuporabljeno povabilo je razveljavljeno.' : 'Član nima več dostopa.');
-      await refreshMembers();
+      await refreshLists();
     });
     row.append(name, remove);
     rows.append(row);
@@ -277,7 +285,7 @@ byId('memberForm').onsubmit=action(async()=>{
   const input=byId('memberEmail');
   await query(client.rpc('share_list_by_email',{member_email:input.value.trim(),target:current}));
   input.value='';
-  await refreshMembers();
+  await refreshLists();
   status('Uporabnik ima dostop do skupnega listka.');
 });
 byId('sharedCreate').onsubmit = action(async () => {
