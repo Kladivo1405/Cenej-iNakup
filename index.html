@@ -64,7 +64,7 @@ input::placeholder{color:#a4b0a6}
 .list-page-heading h2{margin:0;overflow-wrap:anywhere}
 .list-page-heading a{padding:8px 3px;text-decoration:none;white-space:nowrap}
 #overviewView details.card>summary{cursor:pointer;font-weight:700}
-#listCards{display:grid;gap:12px;margin-bottom:16px}
+#listCards,#sharedCards{display:grid;gap:12px;margin-bottom:16px}
 .list-card{display:grid;gap:10px;text-align:left;background:#1d2a21;color:#edf5ee;border:1px solid #37493b;border-radius:16px;padding:15px 18px}
 .list-card:hover{background:#26392a}
 .list-card strong{font-size:19px;overflow-wrap:anywhere}
@@ -129,9 +129,11 @@ input::placeholder{color:#a4b0a6}
  <div id="accountSignedIn" hidden><div class="row"><span id="sharedUser"></span><button id="googleLogout" type="button" class="light">Odjava</button></div></div>
  <p id="authStatus" role="status"></p></section>
  <div class="list-page-heading"><h2 id="overviewHeading" tabindex="-1">Nakupovalni seznami</h2></div>
- <div id="listCards"></div>
+ <div id="listCards"></div><div id="sharedCards"></div>
  <details class="card" id="createList"><summary>＋ Nov seznam</summary>
- <form id="newListForm" class="add"><input id="newListName" aria-label="Ime seznama" placeholder="Ime seznama" maxlength="60" required><button class="primary">Ustvari</button></form></details>
+ <form id="newListForm"><input id="newListName" aria-label="Ime seznama" placeholder="Ime seznama" maxlength="60" required><details id="shareNewList"><summary>Dodaj uporabnika</summary>
+ <label>E-pošta registriranega uporabnika <input id="newMemberEmail" type="email" disabled placeholder="ime@primer.si"></label></details>
+ <button class="primary">Ustvari</button><span id="newListStatus" role="status"></span></form></details>
 </section>
 <section id="listView" aria-labelledby="listHeading" hidden>
  <div class="list-page-heading"><h2 id="listHeading" tabindex="-1">Moj nakupovalni listek</h2><a href="#seznami">← Seznami</a></div>
@@ -172,7 +174,7 @@ input::placeholder{color:#a4b0a6}
 <label><input id="sharedCopy" type="checkbox" style="width:auto" checked> Kopiraj moj trenutni listek</label>
 <div class="row" style="flex-wrap:wrap;margin-top:12px"><label>Skupni listek <select id="sharedSelect"></select></label><button id="sharedInvite" type="button" class="soft" hidden>Pripravi povabilo</button></div>
 <p id="sharedLinkRow" hidden><label>Povezava za eno pridružitev <input id="sharedLink" readonly></label><button id="sharedCopyLink" type="button" class="light">Kopiraj povezavo</button></p>
-<div id="sharedMembers" hidden><h3>Dostop do listka</h3><div id="sharedMemberRows"></div></div>
+<div id="sharedMembers" hidden><details><summary>Dodaj uporabnika</summary><form id="memberForm"><label>E-pošta registriranega uporabnika <input id="memberEmail" type="email" required></label><button class="primary">Dodaj</button></form></details><h3>Dostop do listka</h3><div id="sharedMemberRows"></div></div>
 <div id="sharedBasket" hidden>
 <form id="sharedAdd" class="add"><input id="sharedProduct" placeholder="Dodaj skupni izdelek" aria-label="Skupni izdelek" maxlength="100" required><button class="primary">Dodaj</button></form>
 <div id="sharedItems"></div>
@@ -215,4 +217,4 @@ input::placeholder{color:#a4b0a6}
  <div class="picker-controls"><label>Razvrsti <select id="offerSort"><option value="promotion">Najprej akcije</option><option value="unit">Cena na enoto</option><option value="price">Cena pakiranja</option></select></label><button id="offerReset" type="button" class="light">Samodejna izbira</button></div></div>
  <div id="offerGroups"></div>
 </dialog>
-</main><script src="./vendor/supabase/supabase.js"></script><script src="./app.js?v=0.20"></script><script type="module" src="./shared-lists.js?v=0.18"></script><script type="module" src="./price-notebook.js?v=0.18"></script></body></html>
+</main><script src="./vendor/supabase/supabase.js"></script><script src="./app.js?v=0.21"></script><script type="module" src="./shared-lists.js?v=0.21"></script><script type="module" src="./price-notebook.js?v=0.21"></script></body></html>

@@ -55,6 +55,7 @@ async function syncAccount(user) {
   generation++;
   current = '';
   lists = [];
+  byId('sharedCards').replaceChildren();
   byId('sharedUser').textContent = user?.email || '';
   byId('sharedAccount').hidden = !user;
   byId('accountGuest').hidden = Boolean(user);
@@ -90,11 +91,22 @@ function hideLink() {
   byId('sharedLink').value = '';
 }
 
-async function refreshLists() {
+async function refreshLists(onlyChanges=false) {
   const revision = generation;
   const results = await query(client.from('shared_lists').select('id,name,owner_id').order('created_at'));
   if (revision !== generation || !account) return;
+  if(onlyChanges && JSON.stringify(lists)===JSON.stringify(results))return;
   lists = results;
+  const cards=byId('sharedCards');
+  cards.replaceChildren();
+  for(const list of lists){
+    const button=document.createElement('button');
+    button.type='button';
+    button.className='list-card';
+    button.textContent=list.name+' · Skupni listek';
+    button.onclick=action(async()=>{ await openList(list.id); revealShared(); });
+    cards.append(button);
+  }
   const select = byId('sharedSelect');
   select.replaceChildren(...lists.map(list => new Option(list.name, list.id)));
   select.value = lists.some(list => list.id === current) ? current : lists[0]?.id || '';
@@ -103,6 +115,7 @@ async function refreshLists() {
 
 async function openList(id) {
   current = id;
+  byId('sharedSelect').value=id;
   generation++;
   rowsSignature = '';
   hideLink();
@@ -258,6 +271,25 @@ byId('googleLogout').onclick = authAction(async () => {
   authStatus('Odjavljen si.');
 });
 if (sessionStorage.getItem(pendingEmailKey)) showCode(sessionStorage.getItem(pendingEmailKey));
+function revealShared(){
+  byId('sharedTools').open=true;
+  byId('sharedTools').scrollIntoView({block:'start'});
+}
+export async function createWithMember(name,email){
+  const db=await connect();
+  if(!account)throw new Error('Najprej se prijavi v razdelku Moj račun.');
+  current=await query(db.rpc('share_list_by_email',{member_email:email,list_name:name}));
+  await refreshLists();
+  revealShared();
+  status('Skupni listek je ustvarjen. Oba ga lahko urejata.');
+}
+byId('memberForm').onsubmit=action(async()=>{
+  const input=byId('memberEmail');
+  await query(client.rpc('share_list_by_email',{member_email:input.value.trim(),target:current}));
+  input.value='';
+  await refreshMembers();
+  status('Uporabnik ima dostop do skupnega listka.');
+});
 byId('sharedCreate').onsubmit = action(async () => {
   const input = byId('sharedName');
   const name = input.value.trim();
@@ -301,3 +333,7 @@ if (invitation) status('Prijavi se v razdelku Moj račun, da se pridružiš list
 setInterval(() => {
   if (!document.hidden && !updating && byId('sharedTools').open) refreshRows().catch(error => status(error.message));
 }, 4000);
+
+setInterval(()=>{
+  if(account && !document.hidden && !updating && !byId('overviewView').hidden)refreshLists(true).catch(error=>status(error.message));
+},15000);
