@@ -93,11 +93,54 @@ function archiveRows(item,store){
  const names=[normalize(item.name),receiptName(item.name)];
  return [...publicPrices.filter(row=>names.includes(normalize(row.name))&&isComparable(item,row)),...(retailerArchive.get(item.name)||[])].filter(row=>storeOf(row)===store);
 }
+const leafletMatches = new Map();
+function printedOffers(item,store){
+ if(store!=='Lidl')return [];
+ const query=normalize(item.name),today=couponDay.format(new Date());
+ const key=today+'|'+query;
+ if(leafletMatches.has(key))return leafletMatches.get(key);
+ const terms=query.replace(/\d+(?:[,.]\d+)?\s*(?:kg|ml|kosov|kos|g|l|%)?\b/g,'').split(/[^a-z]+/).filter(word=>word.length>2);
+ const result=[];
+ for(const row of printedLeafletKW49){
+   if(!terms.length||row.until<today)continue;
+   let title=normalize(row.name);
+   if(/kuhinjske brisacke/.test(title))title+=' papirnate brisace';
+   if(/tekoci detergent/.test(title))title+=' pralni prasek';
+   if(/zelenjava za juho/.test(title))title+=' jusna zelenjava';
+   if(/stojalo za/.test(title)&&!terms.includes('stojalo'))continue;
+   const words=title.split(/[^a-z]+/);
+   if(!terms.every(term=>words.includes(term)))continue;
+   const note=row.note||'',plus=note.startsWith('+');
+   const offer={store,name:row.name,unit:row.unit,price:row.price,
+     url:'https://www.lidl.si/l/sl/katalog/lidlov-katalog-2026-kw49/view/flyer/page/'+row.page,
+     price_valid_from:row.from,price_valid_until:row.until,price_status:row.from>today?'upcoming':'current',
+     eligible_for_basket:false,percentageOnly:row.price===null,promotion_note:note.replace(/^\+\s*/,'').trim(),
+     minimum_quantity:note.includes('najmanj 2')?2:null};
+   if(plus){
+     offer.lidl_plus_only=true;
+     offer.lidl_plus={price:row.price,from:row.from+'T00:00:00+01:00',until:row.until+'T23:59:59+01:00',coupon_required:note.includes('kupon')};
+   }
+   result.push(offer);
+ }
+ leafletMatches.set(key,result);
+ return result;
+}
+function validityLabel(offer){
+ const start=offer.available_from||offer.price_valid_from;
+ if(!start)return '';
+ const format=value=>new Date(value).toLocaleDateString('sl-SI',{day:'numeric',month:'numeric',timeZone:'Europe/Ljubljana'});
+ return 'Od '+format(start)+(offer.available_until||offer.price_valid_until?' do '+format(offer.available_until||offer.price_valid_until):'');
+}
+function basketOffers(item,store){
+ const future=(upcoming[item.id]||[]).filter(o=>storeOf(o)===store&&numericPrice(o)!==null)
+   .map(o=>({...o,eligible_for_basket:false,price_valid_until:o.available_until||o.price_valid_until}));
+ return [...candidates(item,store),...alternativesFor(item,store),...printedOffers(item,store).filter(o=>!o.percentageOnly),...future,...archiveRows(item,store)];
+}
 function offerRows(item,store){
  const byId=new Map();
- for(const offer of [...candidates(item,store),...alternativesFor(item,store),...archiveRows(item,store)]){
-   const id=offerId(offer);
-   if(!byId.has(id)&&(hasCurrentPublicPrice(offer)||activeLidlPlus(offer)))byId.set(id,offer);
+ for(const offer of basketOffers(item,store)){
+   const id=datedOfferId(offer)+'|'+Boolean(offer.lidl_plus_only);
+   if(numericPrice(offer)!==null&&!byId.has(id)&&(hasCurrentPublicPrice(offer)||activeLidlPlus(offer)))byId.set(id,offer);
  }
  return [...byId.values()];
 }
@@ -138,7 +181,7 @@ function discountLabel(percent){
 const lidlPlusChoice='lidl-plus:';
 function activeLidlPlus(offer,now=Date.now()){
  const plus=storeOf(offer||{})==='Lidl'?offer.lidl_plus:null;
- return plus&&numericPrice(plus)!==null&&Date.parse(plus.from)<=now&&now<=Date.parse(plus.until)?plus:null;
+ return plus&&numericPrice(plus)!==null&&now<=Date.parse(plus.until)?plus:null;
 }
 function lidlPlusDates(plus){
  const format=new Intl.DateTimeFormat('sl-SI',{timeZone:'Europe/Ljubljana',day:'numeric',month:'numeric'});
@@ -154,8 +197,8 @@ function hasCurrentPublicPrice(offer){
 function offerForQuantity(offer,item,useLidlPlus=false){
  if(useLidlPlus){
    const plus=activeLidlPlus(offer);
-   if(!plus)return null;
-   return {...offer,price:plus.price,unit_price:null,price_status:'current',eligible_for_basket:false,lidl_plus_selected:true};
+   if(!plus||(offer.minimum_quantity&&item.qty<offer.minimum_quantity))return null;
+   return {...offer,price:plus.price,unit_price:null,price_status:offer.price_status,eligible_for_basket:false,lidl_plus_selected:true};
  }
  if(!hasCurrentPublicPrice(offer)||offer.coupon_condition)return null;
  if(offer.minimum_quantity&&(!offerPromotion(offer)||item.qty<offer.minimum_quantity)){
@@ -313,7 +356,7 @@ function productCard(item,store,offer,current){
  const reason=offer.substitution_reason||(!isComparable(item,offer)?'Drugačno ali neznano pakiranje':'');
  const record=offer.lastKnown?'Zabeleženo '+new Date(offer.checked_at).toLocaleDateString('sl-SI')+' · Današnja razpoložljivost ni potrjena':
    effective?.price_status==='unverified'?'Nepotrjena cena':'';
- const hints=[reason===title?'':reason,record,offer.promotion_note||'',offer.coupon_condition||''].filter(Boolean);
+ const hints=[validityLabel(offer),reason===title?'':reason,record,offer.promotion_note||'',offer.coupon_condition||''].filter(Boolean);
  if(hints.length){
    const detail=document.createElement('small');
    detail.className='offer-note';
@@ -332,18 +375,18 @@ function productCard(item,store,offer,current){
    }
    info.append(details);
  }
- const selectedNow=Boolean(current&&offerId(current)===offerId(offer));
+ const selectedNow=Boolean(current&&datedOfferId(current)===datedOfferId(offer));
  const choose=(useLidlPlus=false)=>{
    const active=selectedNow&&Boolean(current.lidl_plus_selected)===useLidlPlus;
    const button=document.createElement('button');
    button.type='button';
    button.className=active?'light product-pick':'primary product-pick';
    button.textContent=active?'Izbrano':useLidlPlus?'Izberi ceno Lidl Plus':effective?.price_status==='unverified'?'Izberi informativno':'Izberi';
-   button.disabled=active||(!useLidlPlus&&!effective);
+   button.disabled=active||(useLidlPlus?!offerForQuantity(offer,item,true):!effective);
    button.setAttribute('aria-label',button.textContent+': '+name);
    button.onclick=()=>{
      delete choices[legacyChoiceKey(item,store)];
-     choices[choiceKey(item,store)]=(useLidlPlus?lidlPlusChoice:'')+offerId(offer);
+     choices[choiceKey(item,store)]=(useLidlPlus?lidlPlusChoice:'')+datedOfferId(offer);
      const brand=genericBeer(item)&&beerBrand(offer);
      if(brand)choices.beerBrand=brand;
      finishOfferPick(item);
@@ -457,16 +500,29 @@ function candidates(item,store){return (offers[item.id]||[]).filter(o=>storeOf(o
 function options(item,store){return liveMatches(item,store).map(offer=>offerForQuantity(offer,item)).filter(o=>o&&canUsePrice(o)).sort((a,b)=>numericPrice(a)-numericPrice(b))}
 function legacyChoiceKey(item,store){return item.id+'|'+store}
 function choiceKey(item,store){return 'query|'+store+'|'+item.name.trim().toLowerCase().replace(/\s+/g,' ')}
+function exclusionKey(item,store){return 'exclude|'+(sharedEditor?.id||activeList().id)+'|'+item.id+'|'+store}
 function selected(item,store){
+ if(choices[exclusionKey(item,store)])return null;
  const exact=options(item,store);
  const wanted=choices[choiceKey(item,store)]??choices[legacyChoiceKey(item,store)];
  const useLidlPlus=typeof wanted==='string'&&wanted.startsWith(lidlPlusChoice);
  const id=useLidlPlus?wanted.slice(lidlPlusChoice.length):wanted;
- const chosen=id&&offerRows(item,store).find(o=>offerId(o)===id||legacyOfferId(o)===id||previousOfferId(o)===id);
+ const available=offerRows(item,store);
+ const chosen=id&&available.find(o=>datedOfferId(o)===id||offerId(o)===id||legacyOfferId(o)===id||previousOfferId(o)===id);
  const preferred=genericBeer(item)&&choices.beerBrand?exact.find(o=>beerBrand(o)===choices.beerBrand):null;
  const local=includedReceiptPrice(item,store);
  const saved=archiveRows(item,store).find(o=>o.lastKnownForBasket&&isComparable(item,o));
- return (useLidlPlus?offerForQuantity(chosen,item,true):null)||offerForQuantity(chosen,item)||preferred||exact[0]||(saved?.adminPrice&&(!local?.date||saved.checked_at>=local.date)?saved:local)||saved;
+ const explicit=(useLidlPlus?offerForQuantity(chosen,item,true):null)||offerForQuantity(chosen,item);
+ if(explicit||preferred||exact[0])return explicit||preferred||exact[0];
+ const current=available.filter(o=>!o.lastKnown).map(o=>offerForQuantity(o,item)).filter(Boolean);
+ const today=couponDay.format(new Date());
+ function priority(offer){
+   const future=(offer.available_from||offer.price_valid_from||'').slice(0,10)>today;
+   return (future?4:0)+(offer.substitution_reason?2:0)+(isComparable(item,offer)?0:1);
+ }
+ current.sort((a,b)=>priority(a)-priority(b)||(b.match_score??0)-(a.match_score??0)||numericPrice(a)-numericPrice(b));
+ const historical=saved?.adminPrice&&(!local?.date||saved.checked_at>=local.date)?saved:local;
+ return current[0]||historical||saved||available.filter(o=>o.lastKnown).map(o=>offerForQuantity(o,item)).find(Boolean);
 }
 function includedReceiptPrice(item,store){
  const row=receiptPrice(item,store);
@@ -474,6 +530,7 @@ function includedReceiptPrice(item,store){
 }
 function legacyOfferId(o){return String(o.url||'')+'|'+nameOf(o)+'|'+numericPrice(o)+'|'+String(o.unit||'')}
 function previousOfferId(o){return JSON.stringify([o.url||nameOf(o),o.unit||''])}
+function datedOfferId(o){return JSON.stringify([offerId(o),o.available_from||o.price_valid_from||'',o.available_until||o.price_valid_until||''])}
 function offerId(o){return JSON.stringify([o.url||'',normalize(nameOf(o)),o.unit||''])}
 function add(){const name=$('newItem').value.trim();if(!name)return;
  if(sharedEditor){
@@ -537,7 +594,9 @@ function couponAllowed(offer){
  return !/\b(cigaret\w*|toba[kc]\w*|vinjet\w*|casopis\w*|revij\w*|dariln\w* kartic\w*|povratn\w* embalaz\w*|zacetn\w* formul\w*)\b/.test(normalize(nameOf(offer)));
 }
 function couponChoices(coupon,rows,complete){
- const rowsEligible=rows.filter(({offer})=>couponAllowed(offer));
+ const today=couponDay.format(new Date());
+ if(rows.some(({offer})=>(offer.available_from||offer.price_valid_from||'').slice(0,10)>today))return [];
+ const rowsEligible=rows.filter(({offer})=>couponAllowed(offer)&&(offer.available_from||offer.price_valid_from||'').slice(0,10)<=today&&!offer.lidl_plus_selected);
  const eligible=rowsEligible.reduce((total,row)=>total+row.cents*row.item.qty,0);
  const threshold=Math.round(coupon.minimum*100);
  if(coupon.kind==='item'){
@@ -627,9 +686,10 @@ function renderCoupon(result,card){
  card.append(section);
 }
 function calc(store,today){
- const rows=[],missing=[],unverified=[];
+ const rows=[],missing=[],unverified=[],excluded=[];
  let total=0;
  for(const item of pendingItems()){
+   if(choices[exclusionKey(item,store)]){excluded.push(item.name);continue}
    const offer=selected(item,store);
    if(!offer){missing.push(item.name);continue}
    const cents=Math.round(numericPrice(offer)*100);
@@ -643,7 +703,7 @@ function calc(store,today){
  const options=coupon?couponChoices(coupon,rows,!missing.length):[];
  const match=coupon?.kind==='item'?options.find(option=>option.item.id===choice.itemId&&choice.offerId===legacyOfferId(option.offer)):options[0];
  const saving=match?.saving??0;
- return {store,total:(total-saving)/100,discount:saving/100,missing,unverified,rows,coupons,today};
+ return {store,total:(total-saving)/100,discount:saving/100,missing,excluded,unverified,rows,coupons,today};
 }
 
 function renderStoreNavigation(results){
@@ -666,9 +726,11 @@ function renderStoreNavigation(results){
    mark.append(logo);
    const total=document.createElement('span');
    total.className='store-total';
-   total.textContent=pendingItems().length>result.missing.length?money(result.total):'—';
+   total.textContent=result.rows.length?money(result.total):'—';
    const coverage=document.createElement('small');
    coverage.textContent=!pendingItems().length?'Ni preostalih izdelkov':result.missing.length?(busy?'Preverjam cene …':result.missing.length+' brez cene'):'Vse cene najdene';
+   if(result.rows.some(({offer})=>(offer.available_from||offer.price_valid_from||'').slice(0,10)>result.today))coverage.textContent+=' · vključuje napoved';
+   if(result.excluded.length)coverage.textContent=result.rows.length+' v izračunu · '+result.excluded.length+' izpuščenih';
    button.append(mark,document.createTextNode(result.store),total,coverage);
    if(result.coupons.length){
      const note=document.createElement('small');
@@ -839,7 +901,7 @@ $('newListForm').onsubmit=async event=>{
    if(button.disabled)return;
    button.disabled=true;
    try{
-     const {createWithMember}=await import('./shared-lists.js?v=0.26');
+     const {createWithMember}=await import('./shared-lists.js?v=0.27');
      await createWithMember(name,email);
      form.reset();$('shareNewList').open=false;$('createList').open=false;
    }catch(error){$('newListStatus').textContent=error.message;}
@@ -885,11 +947,24 @@ function renderStoreProduct(item,store){
  const offer=selected(item,store);
  const rows=offerRows(item,store);
  const line=document.createElement('div');
+ const key=exclusionKey(item,store),excluded=Boolean(choices[key]);
+ const toggle=document.createElement('button');
+ toggle.type='button';toggle.className='soft';
+ toggle.textContent=excluded?'Ponovno vključi':'Izloči iz izračuna';
+ toggle.onclick=()=>{
+   if(excluded)delete choices[key];else choices[key]=true;
+   writeProfile(choicesKey,choices);render();
+ };
+ if(excluded){
+   line.className='line';const label=document.createElement('p');
+   label.textContent=item.name+' · Izpuščeno pri '+store;
+   line.append(label,toggle);return line;
+ }
  const receipt=offer?null:receiptPrice(item,store);
  line.className='line';
  if(offer){
    const unitPrice=quantityPrice(offer);
-   const status=offer.lidl_plus_selected?'Lidl Plus · '+lidlPlusDates(offer.lidl_plus)
+   const status=(offer.available_from||offer.price_valid_from||'').slice(0,10)>couponDay.format(new Date())?'Napovedana cena'+(offer.lidl_plus_selected?' z Lidl Plus':''):offer.lidl_plus_selected?'Lidl Plus · '+lidlPlusDates(offer.lidl_plus)
      :offer.eligible_for_basket===true?'✓ Potrjena ponudba'
      :offer.lastKnown?'Zadnja znana cena · preveri razpoložljivost'
      :offer.price_status==='current'?'Aktualna ponudba – informativno':'⚠ Nepotrjena cena – informativno';
@@ -899,7 +974,7 @@ function renderStoreProduct(item,store){
        <b>${offer.substitution_reason?'Nadomestek: ':''}${esc(nameOf(offer))}</b><br>
        <small>${esc([brandOf(offer),offer.lidl_variant,offer.unit].filter(Boolean).join(' · '))}</small><br>
        ${offer.substitution_reason?`<small>${esc(offer.substitution_reason)}</small><br>`:''}
-       <small>${esc(status)}</small>
+       <small>${esc([status,validityLabel(offer),offer.promotion_note].filter(Boolean).join(' · '))}</small>
        ${offer.checked_at?`<br><small>Zajeto: ${esc(new Date(offer.checked_at).toLocaleString('sl-SI'))}</small>`:''}
        ${validOfferLink(offer.url)?`<br><a href="${esc(offer.url)}" target="_blank" rel="noopener noreferrer">Odpri ponudbo ↗</a>`:''}
      </div>
@@ -927,8 +1002,16 @@ function renderStoreProduct(item,store){
    retry.onclick=()=>search(item);
    line.append(retry);
  }
- if(store==='Lidl')renderLidlPromotion(item,line,offer,rows);
+ if(store==='Lidl'){
+   renderLidlPromotion(item,line,offer,rows);
+   for(const promo of printedOffers(item,store).filter(o=>o.percentageOnly)){
+     const detail=document.createElement('p');detail.className='source';
+     detail.textContent=[promo.name,'Lidl Plus '+promo.promotion_note,validityLabel(promo)].join(' · ');
+     line.append(detail);
+   }
+ }
  renderOfferPicker(item,store,line,rows);
+ if(offer)line.append(toggle);
  const hasUpcoming=renderUpcoming(item,store,line);
  if(!offer&&!hasUpcoming&&!receipt)renderFlyerPrice(item,store,line);
  if(offer?.lastKnown&&!rows.length&&!hasUpcoming&&Object.hasOwn(offers,item.id)&&!failures[item.id]){
@@ -973,7 +1056,7 @@ function render(){
    list.append(div);
  }
 couponRenderDay=couponDay.format(new Date());
-const results=STORES.map(store=>calc(store,couponRenderDay)),complete=results.filter(x=>!x.missing.length&&pending.length),confirmed=complete.filter(x=>!x.unverified.length&&!x.discount),winner=[...confirmed].sort((a,b)=>a.total-b.total)[0],infoWinner=[...complete].sort((a,b)=>a.total-b.total)[0];$('winner').textContent=winner?winner.store+' · '+money(winner.total):'—';$('winnerNote').textContent=winner?'Najcenejša popolna košarica s potrjenimi cenami.':'Nobena trgovina nima potrjenih cen za vse izdelke.';let info=$('infoSummary');if(info){info.textContent=(includeUnverified||results.some(r=>r.discount))?(infoWinner?'Informativno najcenejša: '+infoWinner.store+' · '+money(infoWinner.total)+(infoWinner.discount?' (ocena s kuponom)':infoWinner.unverified.length?' (vključuje nepotrjene cene)':''):'Ni popolne informativne košarice.'):'Vklopi informativni način, če želiš vključiti primerljive, vendar nepotrjene ponudbe.'}
+const results=STORES.map(store=>calc(store,couponRenderDay)),complete=results.filter(x=>!x.missing.length&&!x.excluded.length&&pending.length),confirmed=complete.filter(x=>!x.unverified.length&&!x.discount),winner=[...confirmed].sort((a,b)=>a.total-b.total)[0],infoWinner=[...complete].sort((a,b)=>a.total-b.total)[0];$('winner').textContent=winner?winner.store+' · '+money(winner.total):'—';$('winnerNote').textContent=winner?'Najcenejša popolna košarica s potrjenimi cenami.':'Nobena trgovina nima potrjenih cen za vse izdelke.';let info=$('infoSummary');if(info){info.textContent=(infoWinner||results.some(r=>r.discount))?(infoWinner?'Informativno najcenejša: '+infoWinner.store+' · '+money(infoWinner.total)+(infoWinner.discount?' (ocena s kuponom)':infoWinner.unverified.length?' (vključuje nepotrjene cene)':''):'Ni popolne informativne košarice.'):'Za primerjavo celotnega listka potrebuje trgovina ceno za vsako postavko.'}
 const badge=$('listWinner');
 badge.hidden=!pending.length;
 badge.replaceChildren();
@@ -1001,7 +1084,7 @@ manualButton.onclick=()=>{
  $('manualName').focus();
 };
 if(!$('manualPrices').hidden)card.append(manualButton);
-const bottom=document.createElement('div');bottom.className='total row';bottom.innerHTML=`<span>${r.missing.length?'Delni seštevek':r.discount?'Ocenjeno plačilo s kuponom':r.unverified.length?'Informativni seštevek':'Skupaj'}</span><span>${pending.length&&(r.total>0||!r.missing.length)?money(r.total):'Ni podatkov'}</span>`;card.append(bottom);if(r.unverified.length){const caution=document.createElement('p');caution.className='warn';caution.style.fontSize='12px';caution.textContent='Nepotrjene cene: '+r.unverified.join(', ')+'. Preveri v trgovini.';card.append(caution)}if(r.missing.length){const note=document.createElement('p');note.className='warn';note.style.fontSize='12px';note.textContent='Manjka: '+r.missing.join(', ');card.append(note)}root.append(card)} }
+const bottom=document.createElement('div');bottom.className='total row';bottom.innerHTML=`<span>${r.missing.length||r.excluded.length?'Delni seštevek':r.discount?'Ocenjeno plačilo s kuponom':r.unverified.length?'Informativni seštevek':'Skupaj'}</span><span>${r.rows.length?money(r.total):'Ni podatkov'}</span>`;card.append(bottom);if(r.unverified.length){const caution=document.createElement('p');caution.className='warn';caution.style.fontSize='12px';caution.textContent='Nepotrjene cene: '+r.unverified.join(', ')+'. Preveri v trgovini.';card.append(caution)}if(r.missing.length){const note=document.createElement('p');note.className='warn';note.style.fontSize='12px';note.textContent='Manjka: '+r.missing.join(', ');card.append(note)}root.append(card)} }
 async function refreshRetailerArchive(){
  const url=localStorage.getItem('cn_sb_url'),key=localStorage.getItem('cn_sb_key');
  const queries=[...new Set(pendingItems().map(item=>item.name).filter(name=>name.length>=2&&name.length<=100))];
@@ -1039,7 +1122,7 @@ async function loadManualPrices(){
  if(manualRequest?.signature===signature && Date.now()<manualRequest.expires)return;
  const request={signature,expires:Infinity};manualRequest=request;
  try{
-   const db=await (await import('./shared-lists.js?v=0.26')).connect();
+   const db=await (await import('./shared-lists.js?v=0.27')).connect();
    const prices=[];
    for(let i=0;i<names.length;i+=100){
      const {data,error}=await db.rpc('list_manual_prices',{names:names.slice(i,i+100)});
@@ -1247,7 +1330,7 @@ async function recognizeReceipt(file,store){
  finally{await worker.terminate()}
 }
 async function recognizeReceiptWithAI(file,store){
- const {connect}=await import('./shared-lists.js?v=0.26');
+ const {connect}=await import('./shared-lists.js?v=0.27');
  const client=await connect();
  const {data:{session},error}=await client.auth.getSession();
  if(error||!session)throw new Error('Za branje z AI se prijavi v razdelku Moj račun.');
@@ -1383,7 +1466,7 @@ function initReceiptImport(){
      const save=$('receiptForm').querySelector('button[type=submit]');
      save.disabled=true;
      try{
-       const {syncPrices}=await import('./price-notebook.js?v=0.26');
+       const {syncPrices}=await import('./price-notebook.js?v=0.27');
        if(await syncPrices(entries)){
          receiptMessage='Shranjeno v skupni cenik trgovca: '+entries.length+'.';
          manualRequest=null;void loadManualPrices();
@@ -1533,7 +1616,7 @@ function initProfiles(){
    const submit=event.currentTarget.querySelector('button');
    submit.disabled=true;
    try{
-     const {syncPrices,submitProposal}=await import('./price-notebook.js?v=0.26');
+     const {syncPrices,submitProposal}=await import('./price-notebook.js?v=0.27');
      if(priceAdmin){
        savePrices([row],false);
        if(!await syncPrices([row]))throw Error('Za objavo se prijavi.');

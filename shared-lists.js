@@ -107,7 +107,7 @@ async function refreshAdmin(id){
     render();
     const rows=localNotebookPrices();
     if(rows.length){
-      const {syncPrices}=await import('./price-notebook.js?v=0.26');
+      const {syncPrices}=await import('./price-notebook.js?v=0.27');
       if(account?.id!==id)return;
       if(await syncPrices(rows)){
         manualRequest=null;
