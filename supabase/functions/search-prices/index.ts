@@ -939,13 +939,36 @@ async function hoferCategoryLinks(url:string,first:string){
 
 // SPAR search HTML streams Next.js records. Parse data only and use the detail
 // page's EUR Offer for the price rather than the search card's promotion fields.
+// React Flight text records can contain newlines and end directly before the
+// next JSON record. Their hexadecimal length counts UTF-8 bytes.
+function* sparFlightRecords(stream:string){
+  const bytes=new TextEncoder().encode(stream);
+  const decoder=new TextDecoder();
+  let start=0;
+  while(start<bytes.length){
+    const colon=bytes.indexOf(58,start);
+    if(colon<0)return;
+    if(bytes[colon+1]===84){
+      const comma=bytes.indexOf(44,colon+2);
+      if(comma<0)return;
+      const length=decoder.decode(bytes.subarray(colon+2,comma));
+      if(!/^[a-f0-9]+$/i.test(length))return;
+      start=comma+1+parseInt(length,16);
+      continue;
+    }
+    const newline=bytes.indexOf(10,colon+1);
+    const end=newline<0?bytes.length:newline;
+    yield decoder.decode(bytes.subarray(start,end));
+    start=end+1;
+  }
+}
 function* sparProducts(html:string):Generator<Record<string,unknown>> {
   const chunks:string[]=[];
   for(const match of html.matchAll(/<script>self\.__next_f\.push\(\[1,("(?:[^"\\]|\\.)*")\]\)<\/script>/g)){
     chunks.push(JSON.parse(match[1]));
   }
   let models=0;
-  for(const line of chunks.join("").split("\n")){
+  for(const line of sparFlightRecords(chunks.join(""))){
     const record=line.match(/^[a-f0-9]+:([\[{].*)$/);
     if(!record||!line.includes('"CatalogProductModel"'))continue;
     let root:unknown;
@@ -1015,11 +1038,11 @@ function mercatorDetail(html:string,url:string,q:string){
 }
 const mercatorOnline="https://mercatoronline.si";
 
-function mercatorGridOffer(row:any,rolls=false){
+function mercatorGridOffer(row:any,rolls:boolean|"all"=false){
   const data=row?.data;
   const name=typeof data?.name==="string"?plainText(data.name):"";
   const path=typeof row?.url==="string"?row.url:"";
-  if(row?.type!=="product"||(rolls?!breadRoll(name):productType(name)!=="laundry")||!/^\/izdelek\/\d+\/[a-z0-9-]+\/?$/.test(path))return null;
+  if(row?.type!=="product"||!name||(rolls!=="all"&&(rolls?!breadRoll(name):productType(name)!=="laundry"))||!/^\/izdelek\/\d+\/[a-z0-9-]+\/?$/.test(path))return null;
   const url=mercatorOnline+path;
   const normal=Number(data.normal_price),current=Number(data.current_price);
   if(!(current>0&&Number.isFinite(current)))return null;
@@ -1745,10 +1768,13 @@ async function importSparCategory(){
  const source=leaves[slot%leaves.length];
  const response=await fetchPublic(source);
  if(!response.ok)throw new Error("SPAR category HTTP "+response.status);
+ return saveSparPage(await response.text(),source);
+}
+async function saveSparPage(html:string,source:string){
  const offers=new Map<string,PriceOffer>();
- for(const p of sparProducts(await response.text())){
+ for(const p of sparProducts(html)){
    if(typeof p.price!=="number"||p.price<=0)continue;
-   const url=base+"/p/"+p.slug;
+   const url="https://online.spar.si/p/"+p.slug;
    const weight=p.unit==="KG"?"1 kg":String(p.description??"").match(/Neto količina<\/h3>\s*<p>([^<]*)<\/p>/i)?.[1];
    const offer=makeOffer({store:"Spar",name:p.name,brand:p.brand,price:p.price,weight,
      image:Array.isArray(p.photosUrl)?p.photosUrl[0]:null,url,source:url});
@@ -1757,7 +1783,55 @@ async function importSparCategory(){
  return {source,offers:offers.size,stored:await storeNotebookOffers([...offers.values()])};
 }
 
-async function catalogueImportResponse(token:unknown,store:"Lidl"|"Hofer"|"Spar",part?:{edition:HoferEdition;start:number}){
+type ShopCursor={shop:"spar"|"mercator"|"tus";page:number;category:number};
+async function dailyShopPage({shop,page,category}:ShopCursor){
+ if(!Number.isSafeInteger(page)||page<1||page>2000||!Number.isSafeInteger(category)||category<0||category>200)
+   throw new Error("Neveljavna stran");
+ let pages:number, categories=1, stored:number;
+ if(shop==="spar"){
+   const sitemap=await fetchPublic("https://online.spar.si/sitemap-categories.xml");
+   if(!sitemap.ok)throw new Error("SPAR sitemap HTTP "+sitemap.status);
+   const urls=[...new Set([...(await sitemap.text()).matchAll(/<loc>\s*(https:\/\/online\.spar\.si\/ca\/[a-z0-9-]+\/S\d+)\s*<\/loc>/g)].map(m=>m[1]))].sort();
+   categories=urls.length;
+   if(!urls[category])throw new Error("SPAR: neznana kategorija");
+   const response=await fetchPublic(urls[category]+"?currentPage="+page);
+   if(!response.ok)throw new Error("SPAR HTTP "+response.status);
+   const html=await response.text();
+   const pagination=html.replaceAll('\\"','"').match(/"pagination":\{"page":(\d+),"pages":(\d+)/);
+   if(!pagination||Number(pagination[1])!==page)throw new Error("SPAR: manjkajo strani");
+   pages=Number(pagination[2]);
+   stored=(await saveSparPage(html,urls[category])).stored;
+ }else if(shop==="mercator"){
+   const offset=(page-1)*100;
+   const response=await fetchPublic(mercatorOnline+"/products/browseProducts/getProducts?limit=100&offset="+offset+"&from="+offset,{"X-Requested-With":"XMLHttpRequest"});
+   if(!response.ok)throw new Error("Mercator HTTP "+response.status);
+   const rows=(await response.json()).products;
+   if(!Array.isArray(rows))throw new Error("Mercator: neveljaven seznam");
+   const products=rows.filter(row=>row.type==="product");
+   const total=Number(products[0]?.total);
+   if(!(total>0))throw new Error("Mercator: manjka število izdelkov");
+   pages=Math.ceil(total/100);
+   stored=await storeNotebookOffers(products.flatMap(row=>mercatorGridOffer(row,"all")??[]));
+ }else if(shop==="tus"){
+   const response=await fetchPublic(SOURCES.tus.base+SOURCES.tus.endpoint+"?per_page=100&page="+page+"&orderby=id&order=asc");
+   if(!response.ok)throw new Error("Tuš HTTP "+response.status);
+   pages=Number(response.headers.get("x-wp-totalpages"));
+   const rows=await response.json();
+   if(!Array.isArray(rows)||pages<1)throw new Error("Tuš: neveljaven seznam");
+   stored=await storeNotebookOffers(rows.flatMap(p=>{
+     const prices=p.prices;
+     if(!p.is_in_stock||!TUS_PRODUCT_URL.test(p.permalink)||!p.name||
+         prices?.currency_code!=="EUR"||prices.currency_minor_unit!==2)return [];
+     const price=Number(prices.regular_price)/100;
+     if(!(price>0))return [];
+     return makeOffer({store:"Tuš",name:plainText(p.name),price,regularPrice:price,verifiedRegularPrice:true,
+       brand:brandName(p.brands),image:tusPhoto(p.images,p.permalink),url:p.permalink,source:p.permalink})??[];
+   }));
+ }else throw new Error("Neznana trgovina");
+ return {stored,done:page>=pages&&category+1>=categories,page:page<pages?page+1:1,category:page<pages?category:category+1};
+}
+
+async function catalogueImportResponse(token:unknown,store:"Lidl"|"Hofer"|"Spar"|"Daily",part?:{edition:HoferEdition;start:number},cursor?:ShopCursor){
  const denied=()=>new Response(JSON.stringify({error:"Uvoz ni dovoljen."}),{status:403,headers:jsonHeaders});
  if(typeof token!=="string"||!/^[a-f0-9]{64}$/.test(token))return denied();
  const connection=warehouseConnection();
@@ -1767,6 +1841,7 @@ async function catalogueImportResponse(token:unknown,store:"Lidl"|"Hofer"|"Spar"
  });
  if(!authorized.ok||await authorized.json()!==true)return denied();
  try{
+  if(store==="Daily"&&cursor)return new Response(JSON.stringify(await dailyShopPage(cursor)),{headers:jsonHeaders});
   if(store==="Spar")return new Response(JSON.stringify(await importSparCategory()),{headers:jsonHeaders});
   if(part){
    const {edition,start}=part;
@@ -1852,6 +1927,7 @@ async function handleSearch(req:Request){
   if(req.method!=="POST")return new Response(JSON.stringify({error:"POST required"}),{status:405,headers:jsonHeaders});
   const body=await req.json();
   if(body.action==="coupons")return await couponResponse();
+  if(body.action==="daily-shop")return await catalogueImportResponse(body.token,"Daily",undefined,body.cursor);
   if(body.action==="import-spar-category")return await catalogueImportResponse(body.token,"Spar");
   if(body.action==="import-lidl-catalogue")return await catalogueImportResponse(body.token,"Lidl");
   if(body.action==="import-hofer-pages")return await catalogueImportResponse(body.token,"Hofer",{edition:body.edition,start:body.start});
