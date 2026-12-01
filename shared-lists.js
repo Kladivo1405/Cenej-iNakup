@@ -21,7 +21,7 @@ const status = message => { byId('sharedStatus').textContent = message; };
 export async function connect() {
   if (client) return client;
   const configuredUrl = localStorage.getItem('cn_sb_url')?.replace(/\/$/, '');
-  if (configuredUrl && configuredUrl !== project) throw new Error('Za prijavo izberi projekt CenejšiNakup v nastavitvah povezave.');
+  if (configuredUrl && configuredUrl !== project) throw new Error('Za prijavo izberi projekt cenejsi-nakup v nastavitvah povezave.');
   const savedKey = localStorage.getItem('cn_sb_key');
   const key = isPublicSupabaseKey(savedKey || '') ? savedKey : accountPublicKey;
   client = window.supabase.createClient(project, key, {auth: {flowType: 'pkce'}});

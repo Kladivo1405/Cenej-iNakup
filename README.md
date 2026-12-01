@@ -1,4 +1,4 @@
-# CenejšiNakup — projekt v0.2 (brez izmišljenih cen)
+# Listk — projekt v0.2 (brez izmišljenih cen)
 
 ## Kaj je pripravljeno
 - `index.html`: mobilna spletna aplikacija, seznam, količine, prikaz ponudb in povezava na Supabase.
@@ -55,7 +55,7 @@ v brskalniku.
 ## Branje računov z AI
 
 Privzeti način »AI« uporablja prijavo z Googlom. Sliko pošlje funkciji
-`read-receipt`, ta pa jo za prepoznavanje posreduje OpenAI. CenejšiNakup ne
+`read-receipt`, ta pa jo za prepoznavanje posreduje OpenAI. Listk ne
 shranjuje slike. Uporabnik lahko izbere lokalno branje v brskalniku ali potrdi
 predlagane postavke za lokalno shranjevanje.
 
@@ -76,7 +76,7 @@ prilagojenem zavihku in uporabijo obstoječo sejo brskalnika.
 Za gradnjo uporabi Android SDK (platforma 35, Build Tools 35.0.0), JDK in
 `zip`. Nastavi `ANDROID_SDK_ROOT`, `APK_KEYSTORE`, `APK_KEY_ALIAS` in
 `APK_STORE_PASSWORD`, nato zaženi
-`./android/build-apk.sh /absolutna/pot/CenejsiNakup.apk`. Za posodobitve
+`./android/build-apk.sh /absolutna/pot/Listk.apk`. Za posodobitve
 obdrži isti podpisni ključ in povečaj `versionCode` v manifestu.
 
 ## Varnostne spremembe
