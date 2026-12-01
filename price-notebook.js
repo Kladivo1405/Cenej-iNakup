@@ -1,4 +1,4 @@
-import {connect} from './shared-lists.js?v=0.24';
+import {connect} from './shared-lists.js?v=0.25';
 
 const retailers = new Map([['Lidl','lidl'],['Hofer','hofer'],['Spar','spar'],['Tuš','tus'],['Mercator','mercator'],['Eurospin','eurospin']]);
 const button = document.getElementById('notebookSync');
@@ -52,3 +52,65 @@ window.addEventListener('cn-notebook-save', event => {
     status.textContent = 'Cena je shranjena na tej napravi. Prenos v račun lahko ponoviš tukaj.';
   });
 });
+
+
+export async function submitProposal(row){
+  const db=await connect(), entry=localRow(row);
+  const {error}=await db.rpc('submit_price_proposal',{
+    shop:entry.retailer_id,item:entry.product_name,packaging:entry.packaging,eur:entry.price_eur,
+    qty:entry.quantity_value,measure:entry.quantity_unit,day:entry.observed_on
+  });
+  if(error)throw error;
+}
+
+const inbox=document.getElementById('priceInbox');
+let limit=25, revision=0, deciding=false;
+const labels={pending:'V pregledu',approved:'Odobreno',rejected:'Zavrnjeno'};
+function inboxRow(entry){
+  const detail=document.createElement('details'), title=document.createElement('summary');
+  detail.dataset.id=entry.id;
+  const shop=[...retailers].find(([,id])=>id===entry.retailer)?.[0]||entry.retailer;
+  title.textContent=entry.product+' · '+shop+' · '+money(entry.price)+' · '+labels[entry.state];
+  const info=document.createElement('p');
+  info.textContent=[priceAdmin?entry.sender:'',entry.pack,'Datum cene '+entry.observed,
+    entry.decided?'Odločitev '+new Date(entry.decided).toLocaleString('sl-SI'):''].filter(Boolean).join(' · ');
+  detail.append(title,info);
+  if(priceAdmin && entry.state==='pending')for(const [approve,label] of [[true,'Odobri'],[false,'Zavrni']]){
+    const button=document.createElement('button');
+    button.type='button';button.className=approve?'primary':'light';button.textContent=label;
+    button.onclick=async()=>{
+      if(deciding)return;
+      deciding=true;
+      for(const b of detail.querySelectorAll('button'))b.disabled=true;
+      try{
+        const db=await connect();
+        const {error}=await db.rpc('decide_price_proposal',{target:entry.id,approve});
+        if(error)throw error;
+        manualRequest=null;await refreshInbox();
+      }catch{document.getElementById('inboxStatus').textContent='Odločitve ni bilo mogoče potrditi. Osveži predal in poskusi znova.'}
+      finally{deciding=false;for(const b of detail.querySelectorAll('button'))b.disabled=false}
+    };
+    detail.append(button);
+  }
+  return detail;
+}
+async function refreshInbox(){
+  if(!inbox.open||inbox.hidden)return;
+  const request=++revision, rows=document.getElementById('inboxRows'),note=document.getElementById('inboxStatus');
+  try{
+    const db=await connect();
+    const {data,error}=await db.rpc('price_inbox').range(0,limit);
+    if(request!==revision||!inbox.open||inbox.hidden)return;
+    if(error)throw error;
+    const expanded=new Set([...rows.querySelectorAll('details[open]')].map(el=>el.dataset.id));
+    rows.replaceChildren(...data.slice(0,limit).map(entry=>{
+      const detail=inboxRow(entry);detail.open=expanded.has(entry.id);return detail;
+    }));
+    document.getElementById('inboxMore').hidden=data.length<=limit;
+    note.textContent=data.length?'':'Predal je prazen.';
+  }catch{if(request===revision)note.textContent='Predala ni bilo mogoče naložiti.'}
+}
+inbox.ontoggle=()=>{limit=25;void refreshInbox()};
+document.getElementById('inboxMore').onclick=()=>{limit+=25;void refreshInbox()};
+window.addEventListener('cn-notebook-account',()=>{revision++;limit=25});
+setInterval(()=>{if(!document.hidden&&!deciding)void refreshInbox()},15000);

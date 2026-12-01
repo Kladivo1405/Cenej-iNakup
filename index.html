@@ -134,6 +134,9 @@ input::placeholder{color:#a4b0a6}
  <button class="primary">Potrdi račun</button> <button id="resendCode" type="button" class="soft">Ponovno pošlji</button>
  <button id="changeEmail" type="button" class="light">Nazaj</button></form></details></div>
  <div id="accountSignedIn" hidden><div class="row"><span id="sharedUser"></span><small id="adminBadge" hidden>Skrbnik cen</small><button id="googleLogout" type="button" class="light">Odjava</button></div></div>
+ <details id="priceInbox" hidden><summary>Predal za cene</summary>
+ <p id="inboxStatus" role="status"></p><div id="inboxRows"></div>
+ <button id="inboxMore" class="light" type="button" hidden>Prikaži več</button></details>
  <p id="authStatus" role="status"></p></section>
  <div class="list-page-heading"><h2 id="overviewHeading" tabindex="-1">Nakupovalni seznami</h2></div>
  <div id="listCards"></div><div id="sharedCards"></div>
@@ -208,8 +211,8 @@ input::placeholder{color:#a4b0a6}
   <div id="priceSummary"><div class="summary"><small>Najcenejša popolna košarica (glede na tvoje izbire)</small><div><strong id="winner">—</strong></div><div id="winnerNote" style="font-size:13px;color:#c5d7ca">Dodaj izdelke in poišči cene.</div><p id="infoSummary" style="margin-top:8px;font-size:13px;color:#c5d7ca"></p></div><div class="notice" style="margin-top:12px"><label><input id="infoMode" type="checkbox" style="width:auto;margin-right:8px">Vključi primerljive ponudbe z nepotrjeno ceno (informativno)</label><div class="status" style="margin-top:5px">Cene niso nujno aktualne. Pri izračunu so jasno označene.</div></div></div>
  </div>
  <div id="priceStores"><h2 style="margin:22px 3px 13px" id="storesHeading" tabindex="-1">Košarice po trgovinah</h2><div id="storeNav" class="store-navigation" role="group" aria-labelledby="storesHeading"></div><div id="stores"></div>
-<details hidden id="manualPrices" class="card"><summary>Vnesi ceno</summary>
-<p class="muted">Ob prijavi se vnesena cena shrani tudi v skupni cenik trgovca v zasebni bazi.</p>
+</div><details hidden id="manualPrices" class="card"><summary>Vnesi ceno</summary>
+<p id="manualHint" class="muted">Predlog in odločitev najdeš v predalu za cene.</p>
 <form id="manualPriceForm" style="display:grid;gap:10px;margin-top:10px">
 <label>Trgovina <select id="manualStore" required><option value="">Izberi trgovino</option></select></label>
 <label>Izdelek <input id="manualName" maxlength="100" required></label>
@@ -217,7 +220,6 @@ input::placeholder{color:#a4b0a6}
 <label>Cena pakiranja (€) <input id="manualPrice" inputmode="decimal" required></label>
 <button class="primary">Shrani ceno</button>
 </form><p id="manualStatus" class="status" role="status"></p></details>
-</div>
 </section>
 <p class="muted" style="text-align:center;font-size:12px">v0.16 · Vir in datum preverjanja nista dokaz, da cena še velja. Pred nakupom preveri ponudbo pri trgovcu.</p>
 <dialog id="deleteListDialog" class="offer-dialog" aria-labelledby="deleteListTitle" aria-describedby="deleteListNote">
@@ -229,4 +231,4 @@ input::placeholder{color:#a4b0a6}
  <div class="picker-controls"><label>Razvrsti <select id="offerSort"><option value="promotion">Najprej akcije</option><option value="unit">Cena na enoto</option><option value="price">Cena pakiranja</option></select></label><button id="offerReset" type="button" class="light">Samodejna izbira</button></div></div>
  <div id="offerGroups"></div>
 </dialog>
-</main><script src="./vendor/supabase/supabase.js"></script><script src="./app.js?v=0.24"></script><script type="module" src="./shared-lists.js?v=0.24"></script><script type="module" src="./price-notebook.js?v=0.24"></script></body></html>
+</main><script src="./vendor/supabase/supabase.js"></script><script src="./app.js?v=0.25"></script><script type="module" src="./shared-lists.js?v=0.25"></script><script type="module" src="./price-notebook.js?v=0.25"></script></body></html>
