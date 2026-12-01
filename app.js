@@ -43,7 +43,7 @@ const normalize=s=>String(s||'').toLowerCase().normalize('NFD').replace(/[\u0300
 function nameOf(o){return String(o.name||o.product_name||'')}
 function brandOf(o){return typeof o.brand==='string'?o.brand:(o.brand&&typeof o.brand.name==='string'?o.brand.name:'')}
 function storeOf(o){return STORES.find(s=>normalize(s)===normalize(o.store||o.retailer||''))}
-function numericPrice(o){const n=typeof o.price==='number'?o.price:Number(String(o.price??'').replace(',','.'));return Number.isFinite(n)&&n>0?n:null}
+function numericPrice(o){const n=typeof o.price==='number'?o.price:Number(String(o.price??'').trim().replace(/\s*€$/,'').replace(',','.'));return Number.isFinite(n)&&n>0?n:null}
 function fat(s){const m=String(s).match(/(\d+(?:[,.]\d+)?)\s*%/);return m?Number(m[1].replace(',','.')):null}
 function amount(text){
  const s=String(text||'').toLowerCase().replace(/,/g,'.');
@@ -839,7 +839,7 @@ $('newListForm').onsubmit=async event=>{
    if(button.disabled)return;
    button.disabled=true;
    try{
-     const {createWithMember}=await import('./shared-lists.js?v=0.25');
+     const {createWithMember}=await import('./shared-lists.js?v=0.26');
      await createWithMember(name,email);
      form.reset();$('shareNewList').open=false;$('createList').open=false;
    }catch(error){$('newListStatus').textContent=error.message;}
@@ -1039,7 +1039,7 @@ async function loadManualPrices(){
  if(manualRequest?.signature===signature && Date.now()<manualRequest.expires)return;
  const request={signature,expires:Infinity};manualRequest=request;
  try{
-   const db=await (await import('./shared-lists.js?v=0.25')).connect();
+   const db=await (await import('./shared-lists.js?v=0.26')).connect();
    const prices=[];
    for(let i=0;i<names.length;i+=100){
      const {data,error}=await db.rpc('list_manual_prices',{names:names.slice(i,i+100)});
@@ -1247,7 +1247,7 @@ async function recognizeReceipt(file,store){
  finally{await worker.terminate()}
 }
 async function recognizeReceiptWithAI(file,store){
- const {connect}=await import('./shared-lists.js?v=0.25');
+ const {connect}=await import('./shared-lists.js?v=0.26');
  const client=await connect();
  const {data:{session},error}=await client.auth.getSession();
  if(error||!session)throw new Error('Za branje z AI se prijavi v razdelku Moj račun.');
@@ -1383,7 +1383,7 @@ function initReceiptImport(){
      const save=$('receiptForm').querySelector('button[type=submit]');
      save.disabled=true;
      try{
-       const {syncPrices}=await import('./price-notebook.js?v=0.25');
+       const {syncPrices}=await import('./price-notebook.js?v=0.26');
        if(await syncPrices(entries)){
          receiptMessage='Shranjeno v skupni cenik trgovca: '+entries.length+'.';
          manualRequest=null;void loadManualPrices();
@@ -1411,7 +1411,7 @@ function localNotebookPrices(){
  const history=new Map(entries.map(row=>[
    JSON.stringify([row.store,normalize(row.name),amount(row.unit),row.date,row.price,Boolean(row.manual)]),row
  ]));
- return [...history.values()].sort((a,b)=>b.date.localeCompare(a.date));
+ return [...history.values()].sort((a,b)=>String(b.date||'').localeCompare(String(a.date||'')));
 }
 function savePrices(imported,publish=true){
  const latest=new Map();
@@ -1419,7 +1419,7 @@ function savePrices(imported,publish=true){
    const key=JSON.stringify([row.store,receiptName(row.name),amount(row.unit)]);
    if(!latest.has(key)||latest.get(key).date<=row.date)latest.set(key,row);
  }
- const next=[...latest.values()].sort((a,b)=>b.date.localeCompare(a.date));
+ const next=[...latest.values()].sort((a,b)=>String(b.date||'').localeCompare(String(a.date||'')));
  const previous=localNotebookPrices();
  writeProfile(priceLogKey,[...previous,...imported]);
  writeProfile(receiptKey,next);
@@ -1525,7 +1525,7 @@ function initProfiles(){
    if($('manualPrices').hidden)return;
    const store=$('manualStore').value,name=$('manualName').value.trim(),unit=$('manualUnit').value.trim();
    const price=numericPrice({price:$('manualPrice').value});
-   if(!STORES.includes(store)||!receiptName(name)||price===null||(unit&&!amount(unit))){
+   if(!STORES.includes(store)||!receiptName(name)||price===null){
      $('manualStatus').textContent='Preveri trgovino, izdelek, pakiranje in ceno.';
      return;
    }
@@ -1533,16 +1533,17 @@ function initProfiles(){
    const submit=event.currentTarget.querySelector('button');
    submit.disabled=true;
    try{
-     const {syncPrices,submitProposal}=await import('./price-notebook.js?v=0.25');
+     const {syncPrices,submitProposal}=await import('./price-notebook.js?v=0.26');
      if(priceAdmin){
-       if(!await syncPrices([row]))throw Error();
-       savePrices([row],false);manualRequest=null;void loadManualPrices();
+       savePrices([row],false);
+       if(!await syncPrices([row]))throw Error('Za objavo se prijavi.');
+       manualRequest=null;void loadManualPrices();
        $('manualStatus').textContent='Cena je shranjena v ceniku trgovca.';
      }else{
        await submitProposal(row);
        $('manualStatus').textContent='Predlog je shranjen. Odločitev najdeš pod Seznami → Predal za cene.';
      }
-   }catch{$('manualStatus').textContent='Shranjevanje ni uspelo. Preveri povezavo in prijavo.';return}
+   }catch(error){$('manualStatus').textContent='Cena ni potrjena v ceniku. '+(error.message||'Preveri povezavo in poskusi znova.');return}
    finally{submit.disabled=false}
    $('manualName').value=$('manualUnit').value=$('manualPrice').value='';
    render();
