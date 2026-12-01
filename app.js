@@ -751,6 +751,55 @@ function updateProgress(element,rows){
  element.querySelector('.progress-fill').style.setProperty('--progress',(rows.length?100*count/rows.length:0)+'%');
  element.querySelector('.progress-count').textContent=count+' / '+rows.length+' kupljenih';
 }
+function listActions(card,name,note,onDelete){
+ const wrap=document.createElement('div'),menu=document.createElement('button');
+ wrap.className='list-actions-wrap';
+ menu.type='button';menu.className='list-menu';menu.textContent='⋯';
+ menu.setAttribute('aria-label','Možnosti listka '+name);
+ menu.setAttribute('aria-haspopup','dialog');
+ function show(){
+   const dialog=$('deleteListDialog'),confirm=$('confirmDeleteList');
+   if(dialog.open)return;
+   $('deleteListTitle').textContent='Izbrišem listek »'+name+'«?';
+   $('deleteListNote').textContent=note;
+   $('deleteListError').textContent='';
+   $('cancelDeleteList').onclick=()=>dialog.close();
+   dialog.oncancel=event=>{if(confirm.disabled)event.preventDefault()};
+   confirm.onclick=async()=>{
+     confirm.disabled=true;$('cancelDeleteList').disabled=true;
+     try{await onDelete();dialog.close()}
+     catch(error){$('deleteListError').textContent=error.message||'Brisanje ni uspelo.'}
+     finally{confirm.disabled=false;$('cancelDeleteList').disabled=false}
+   };
+   dialog.showModal();
+ }
+ menu.onclick=show;
+ let timer,startX,startY,held=false;
+ const cancel=()=>clearTimeout(timer);
+ card.onpointerdown=e=>{
+   cancel();held=false;
+   if(e.button!==0||!e.isPrimary)return;
+   startX=e.clientX;startY=e.clientY;
+   timer=setTimeout(()=>{held=true;show()},550);
+ };
+ card.onpointermove=e=>{if(Math.hypot(e.clientX-startX,e.clientY-startY)>10)cancel()};
+ card.onpointerup=card.onpointercancel=card.onpointerleave=cancel;
+ card.oncontextmenu=e=>{e.preventDefault();cancel();held=true;show()};
+ card.addEventListener('click',e=>{if(held){e.stopImmediatePropagation();e.preventDefault();held=false}},true);
+ wrap.append(card,menu);
+ return wrap;
+}
+function deletePersonalList(list){
+ if(!listState.lists.includes(list))return;
+ listState.lists=listState.lists.filter(entry=>entry!==list);
+ if(!listState.lists.length)listState.lists.push({id:crypto.randomUUID(),name:'Moj nakupovalni listek',items:[]});
+ if(listState.activeId===list.id){
+   listState.activeId=listState.lists[0].id;
+   if(!sharedEditor)selectEditor(null,activeList().items);
+ }
+ writeProfile(listsKey,listState);
+ render();
+}
 function renderShoppingLists(){
  const container=$('listCards'),current=activeList();
  container.replaceChildren();
@@ -763,7 +812,7 @@ function renderShoppingLists(){
    card.querySelector('strong').textContent=list.name;
    updateProgress(card,list.items);
    card.onclick=()=>openList(list.id);
-   container.append(card);
+   container.append(listActions(card,list.name,'Izbrisane bodo tudi vse postavke tega listka.',()=>deletePersonalList(list)));
  }
  $('listHeading').textContent=sharedEditor?.name||current.name;
  updateProgress($('editorProgress'),items);
@@ -785,7 +834,7 @@ $('newListForm').onsubmit=async event=>{
    if(button.disabled)return;
    button.disabled=true;
    try{
-     const {createWithMember}=await import('./shared-lists.js?v=0.22');
+     const {createWithMember}=await import('./shared-lists.js?v=0.23');
      await createWithMember(name,email);
      form.reset();$('shareNewList').open=false;$('createList').open=false;
    }catch(error){$('newListStatus').textContent=error.message;}
@@ -1135,7 +1184,7 @@ async function recognizeReceipt(file,store){
  finally{await worker.terminate()}
 }
 async function recognizeReceiptWithAI(file,store){
- const {connect}=await import('./shared-lists.js?v=0.22');
+ const {connect}=await import('./shared-lists.js?v=0.23');
  const client=await connect();
  const {data:{session},error}=await client.auth.getSession();
  if(error||!session)throw new Error('Za branje z AI se prijavi v razdelku Moj račun.');
