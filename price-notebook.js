@@ -1,4 +1,4 @@
-import {connect} from './shared-lists.js?v=0.25';
+import {connect} from './shared-lists.js?v=0.26';
 
 const retailers = new Map([['Lidl','lidl'],['Hofer','hofer'],['Spar','spar'],['Tuš','tus'],['Mercator','mercator'],['Eurospin','eurospin']]);
 const button = document.getElementById('notebookSync');
@@ -7,12 +7,16 @@ const status = document.getElementById('notebookSyncStatus');
 function localRow(row) {
   const count = amount(row.unit);
   const quantity = count && count.v>0 && count.count>0 ? count.v*count.count : null;
-  const unitPrice = quantity ? row.price/quantity : null;
+  const price=numericPrice(row);
+  const unitPrice = quantity ? price/quantity : null;
+  const localDate=String(row.date||'').trim();
+  const parts=localDate.match(/^(\d{1,2})\.\s*(\d{1,2})\.\s*(\d{4})\.?$/);
+  const day=parts?[parts[3],parts[2].padStart(2,'0'),parts[1].padStart(2,'0')].join('-'):localDate;
   return {
     retailer_id:retailers.get(row.store), product_name:String(row.name || '').trim().slice(0,160),
     packaging:String(row.unit || '').trim().slice(0,100), quantity_value:quantity,
-    quantity_unit:quantity?count.kind:null, price_eur:row.price,
-    unit_price_eur:unitPrice>=0.00005?unitPrice:null, source_kind:row.manual?'manual':'receipt',observed_on:row.date
+    quantity_unit:quantity?count.kind:null, price_eur:price,
+    unit_price_eur:unitPrice>=0.00005?unitPrice:null, source_kind:row.manual?'manual':'receipt',observed_on:day
   };
 }
 
@@ -21,7 +25,8 @@ export async function syncPrices(rows) {
   try { client = await connect(); } catch { return false; }
   const {data:{session}} = await client.auth.getSession();
   if (!session) return false;
-  const payload = rows.map(localRow).filter(row => row.retailer_id && row.product_name && typeof row.price_eur==='number'
+  if(!rows.length)throw Error('V tem profilu ni cen za prenos.');
+  const payload=rows.map(localRow).filter(row => row.retailer_id && row.product_name && typeof row.price_eur==='number'
     && row.price_eur>0 && /^\d{4}-\d{2}-\d{2}$/.test(row.observed_on||'') && row.observed_on>='2000-01-01');
   for (let i=0;i<payload.length;i+=100) {
     const {data:{session:current}} = await client.auth.getSession();
@@ -32,6 +37,7 @@ export async function syncPrices(rows) {
     });
     if (error) throw error;
   }
+  if(payload.length!==rows.length)throw Error('Uspešno obdelano: '+payload.length+' od '+rows.length+'. Pri preostalih preveri naziv, trgovino, datum in ceno.');
   return true;
 }
 
@@ -39,11 +45,21 @@ button.onclick = async () => {
   button.disabled = true;
   status.textContent = 'Prenašam cene …';
   try {
-    status.textContent = await syncPrices(localNotebookPrices().filter(row=>!row.manual||priceAdmin))
-      ? 'Tvoje cene so shranjene v računu.'
-      : 'Za prenos se prijavi v razdelku Moj račun.';
-  } catch {
-    status.textContent = 'Prenos ni uspel. Cene so še vedno shranjene na tej napravi.';
+    const rows=localNotebookPrices();
+    if(!rows.length){status.textContent='V tem profilu na napravi ni shranjenih cen za prenos.';return}
+    const client=await connect();
+    const {data:{session}}=await client.auth.getSession();
+    if(!session){status.textContent='Za prenos se prijavi v razdelku Moj račun.';return}
+    const {data:admin,error}=await client.rpc('is_price_admin');
+    if(error)throw error;
+    const direct=rows.filter(row=>admin||!row.manual);
+    const proposals=admin?[]:rows.filter(row=>row.manual);
+    if(direct.length && !await syncPrices(direct))throw Error('Prijavi se in ponovi prenos.');
+    for(const row of proposals)await submitProposal(row);
+    manualRequest=null;
+    status.textContent='Prenos končan. Preverjene postavke v računu: '+direct.length+'.'+(proposals.length?' Poslano v predal: '+proposals.length+'.':'');
+  } catch(error) {
+    status.textContent='Prenos ni uspel. '+(error.message||'Preveri povezavo.')+' Cene so še vedno na tej napravi.';
   } finally { button.disabled = false; }
 };
 
