@@ -1,4 +1,4 @@
-import {connect} from './shared-lists.js?v=0.23';
+import {connect} from './shared-lists.js?v=0.24';
 
 const retailers = new Map([['Lidl','lidl'],['Hofer','hofer'],['Spar','spar'],['Tuš','tus'],['Mercator','mercator'],['Eurospin','eurospin']]);
 const button = document.getElementById('notebookSync');
@@ -16,7 +16,7 @@ function localRow(row) {
   };
 }
 
-async function syncPrices(rows) {
+export async function syncPrices(rows) {
   let client;
   try { client = await connect(); } catch { return false; }
   const {data:{session}} = await client.auth.getSession();
@@ -39,7 +39,7 @@ button.onclick = async () => {
   button.disabled = true;
   status.textContent = 'Prenašam cene …';
   try {
-    status.textContent = await syncPrices(localNotebookPrices())
+    status.textContent = await syncPrices(localNotebookPrices().filter(row=>!row.manual||priceAdmin))
       ? 'Tvoje cene so shranjene v računu.'
       : 'Za prenos se prijavi v razdelku Moj račun.';
   } catch {

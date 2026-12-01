@@ -30,6 +30,7 @@ const activeList=()=>listState.lists.find(list=>list.id===listState.activeId)||l
 let includeUnverified=readProfile(infoKey,false),items=activeList().items,choices=readProfile(choicesKey,{});
 const pendingItems=()=>items.filter(item=>!item.bought);
 let offers={},alternatives={},upcoming={},sources={},sourcesByItem={},failures={},busy=false;
+let priceAdmin=false, publicPrices=[], manualRequest=null, previewTimer, previewRunning=false;
 let retailerArchive=new Map(),archiveRequest=null;
 const persist=()=>{
  if(!sharedEditor){
@@ -89,7 +90,8 @@ function alternativesFor(item,store){
  return (alternatives[item.id]||[]).filter(o=>storeOf(o)===store&&numericPrice(o)!==null);
 }
 function archiveRows(item,store){
- return (retailerArchive.get(item.name)||[]).filter(row=>storeOf(row)===store);
+ const names=[normalize(item.name),receiptName(item.name)];
+ return [...publicPrices.filter(row=>names.includes(normalize(row.name))&&isComparable(item,row)),...(retailerArchive.get(item.name)||[])].filter(row=>storeOf(row)===store);
 }
 function offerRows(item,store){
  const byId=new Map();
@@ -462,8 +464,9 @@ function selected(item,store){
  const id=useLidlPlus?wanted.slice(lidlPlusChoice.length):wanted;
  const chosen=id&&offerRows(item,store).find(o=>offerId(o)===id||legacyOfferId(o)===id||previousOfferId(o)===id);
  const preferred=genericBeer(item)&&choices.beerBrand?exact.find(o=>beerBrand(o)===choices.beerBrand):null;
+ const local=includedReceiptPrice(item,store);
  const saved=archiveRows(item,store).find(o=>o.lastKnownForBasket&&isComparable(item,o));
- return (useLidlPlus?offerForQuantity(chosen,item,true):null)||offerForQuantity(chosen,item)||preferred||exact[0]||includedReceiptPrice(item,store)||saved;
+ return (useLidlPlus?offerForQuantity(chosen,item,true):null)||offerForQuantity(chosen,item)||preferred||exact[0]||(saved?.adminPrice&&(!local?.date||saved.checked_at>=local.date)?saved:local)||saved;
 }
 function includedReceiptPrice(item,store){
  const row=receiptPrice(item,store);
@@ -691,7 +694,9 @@ function showView(focus=false){
    else tab.removeAttribute('aria-current');
  }
  $('overviewTools').hidden=view!=='overview';
+ if(view==='list')schedulePreview();
  if(view==='prices'){
+   void loadManualPrices();
    void refreshCoupons();
    void refreshRetailerArchive();
  }
@@ -834,7 +839,7 @@ $('newListForm').onsubmit=async event=>{
    if(button.disabled)return;
    button.disabled=true;
    try{
-     const {createWithMember}=await import('./shared-lists.js?v=0.23');
+     const {createWithMember}=await import('./shared-lists.js?v=0.24');
      await createWithMember(name,email);
      form.reset();$('shareNewList').open=false;$('createList').open=false;
    }catch(error){$('newListStatus').textContent=error.message;}
@@ -969,6 +974,19 @@ function render(){
  }
 couponRenderDay=couponDay.format(new Date());
 const results=STORES.map(store=>calc(store,couponRenderDay)),complete=results.filter(x=>!x.missing.length&&pending.length),confirmed=complete.filter(x=>!x.unverified.length&&!x.discount),winner=[...confirmed].sort((a,b)=>a.total-b.total)[0],infoWinner=[...complete].sort((a,b)=>a.total-b.total)[0];$('winner').textContent=winner?winner.store+' · '+money(winner.total):'—';$('winnerNote').textContent=winner?'Najcenejša popolna košarica s potrjenimi cenami.':'Nobena trgovina nima potrjenih cen za vse izdelke.';let info=$('infoSummary');if(info){info.textContent=(includeUnverified||results.some(r=>r.discount))?(infoWinner?'Informativno najcenejša: '+infoWinner.store+' · '+money(infoWinner.total)+(infoWinner.discount?' (ocena s kuponom)':infoWinner.unverified.length?' (vključuje nepotrjene cene)':''):'Ni popolne informativne košarice.'):'Vklopi informativni način, če želiš vključiti primerljive, vendar nepotrjene ponudbe.'}
+const badge=$('listWinner');
+badge.hidden=!pending.length;
+badge.replaceChildren();
+if(pending.length){
+ const checking=pending.some(item=>!offers[item.id]);
+ badge.disabled=!infoWinner;
+ if(infoWinner){
+   const logo=document.createElement('img');logo.src=storeLogos[infoWinner.store];logo.alt='';logo.onerror=()=>logo.hidden=true;
+   badge.append(logo,document.createTextNode(infoWinner.store+' · '+money(infoWinner.total)+' · '+(infoWinner.unverified.length||infoWinner.discount?'Ocena za celoten listek':'Najcenejši celoten listek')+(checking?' · preverjam še ponudbe':'')));
+   badge.onclick=()=>{openStore=infoWinner.store;location.hash='cene';render()};
+ }else badge.textContent=checking?'Iščem cene za celoten listek …':'Nobena trgovina nima cen za vse preostale izdelke.';
+}
+if(!$('listView').hidden)schedulePreview();
 renderStoreNavigation(results);
 const root=$('stores');root.replaceChildren();for(const r of results.filter(result=>result.store===openStore)){const card=document.createElement('section');card.className='card store';const head=document.createElement('div');head.className='storehead';head.innerHTML=`<h2>${esc(r.store)}</h2>${winner&&winner.store===r.store?'<span class="pill">Najcenejša potrjena</span>':r.missing.length?`<span class="warn">⚠ ${r.missing.length} manjka</span>`:''}`;card.append(head);
 for(const item of pending)card.append(renderStoreProduct(item,r.store));
@@ -982,7 +1000,7 @@ manualButton.onclick=()=>{
  $('manualStore').value=r.store;
  $('manualName').focus();
 };
-card.append(manualButton);
+if(priceAdmin)card.append(manualButton);
 const bottom=document.createElement('div');bottom.className='total row';bottom.innerHTML=`<span>${r.missing.length?'Delni seštevek':r.discount?'Ocenjeno plačilo s kuponom':r.unverified.length?'Informativni seštevek':'Skupaj'}</span><span>${pending.length&&(r.total>0||!r.missing.length)?money(r.total):'Ni podatkov'}</span>`;card.append(bottom);if(r.unverified.length){const caution=document.createElement('p');caution.className='warn';caution.style.fontSize='12px';caution.textContent='Nepotrjene cene: '+r.unverified.join(', ')+'. Preveri v trgovini.';card.append(caution)}if(r.missing.length){const note=document.createElement('p');note.className='warn';note.style.fontSize='12px';note.textContent='Manjka: '+r.missing.join(', ');card.append(note)}root.append(card)} }
 async function refreshRetailerArchive(){
  const url=localStorage.getItem('cn_sb_url'),key=localStorage.getItem('cn_sb_key');
@@ -1011,9 +1029,63 @@ async function refreshRetailerArchive(){
    request.expires=Date.now()+5*60000;
  }catch{
    if(archiveRequest!==request)return;
-   request.expires=0;
+   request.expires=Date.now()+15000;
  }
  render();
+}
+async function loadManualPrices(){
+ const names=[...new Set(pendingItems().flatMap(item=>[item.name,receiptName(item.name)]))];
+ const signature=JSON.stringify(names);
+ if(manualRequest?.signature===signature && Date.now()<manualRequest.expires)return;
+ const request={signature,expires:Infinity};manualRequest=request;
+ try{
+   const db=await (await import('./shared-lists.js?v=0.24')).connect();
+   const prices=[];
+   for(let i=0;i<names.length;i+=100){
+     const {data,error}=await db.rpc('list_manual_prices',{names:names.slice(i,i+100)});
+     if(error)throw error;
+     for(const row of data)prices.push({store:STORES.find(s=>normalize(s)===row.retailer_id),name:row.product_name,unit:row.packaging,
+       price:Number(row.price_eur),checked_at:row.observed_on,adminPrice:true,lastKnown:true,lastKnownForBasket:true,price_status:'unverified'});
+   }
+   if(manualRequest!==request)return;
+   publicPrices=prices.sort((a,b)=>b.checked_at.localeCompare(a.checked_at));request.expires=Date.now()+60000;render();
+ }catch{request.expires=Date.now()+15000}
+}
+async function fetchItemPrice(url,key,item){
+ const response=await fetch(url.replace(/\/$/,'')+'/functions/v1/search-prices',{
+       method:'POST',headers:{'Content-Type':'application/json',apikey:key,Authorization:'Bearer '+key},
+       body:JSON.stringify({query:item.name}),signal:AbortSignal.timeout(35000)
+     });
+     if(!response.ok)throw Error('HTTP '+response.status);
+ return response.json();
+}
+function applyItemOffers(item,data){
+ offers[item.id]=Array.isArray(data.offers)?data.offers:[];
+     alternatives[item.id]=Array.isArray(data.alternatives)?data.alternatives:[];
+     upcoming[item.id]=Array.isArray(data.upcoming)?data.upcoming:[];
+     sourcesByItem[item.id]=data.sources||{};
+     Object.assign(sources,sourcesByItem[item.id]);
+}
+function schedulePreview(){
+ clearTimeout(previewTimer);
+ previewTimer=setTimeout(async()=>{
+   if($('listView').hidden||document.hidden)return;
+   void loadManualPrices();
+   void refreshRetailerArchive();
+   if(previewRunning||busy)return;
+   const item=pendingItems().find(row=>!offers[row.id]);
+   if(!item)return;
+   const url=localStorage.getItem('cn_sb_url'),key=localStorage.getItem('cn_sb_key');
+   if(!url||!isPublicSupabaseKey(key||''))return;
+   const revision=editorRevision;
+   previewRunning=true;
+   try{
+     const data=await fetchItemPrice(url,key,item);
+     if(revision===editorRevision&&!busy&&!offers[item.id])applyItemOffers(item,data);
+   }catch(error){
+     if(revision===editorRevision&&!busy&&!offers[item.id]){offers[item.id]=[];failures[item.id]=error.message}
+   }finally{previewRunning=false;render()}
+ },350);
 }
 async function search(itemToRetry){
  const revision=editorRevision;
@@ -1040,18 +1112,9 @@ async function search(itemToRetry){
  let count=0;
  for(const [index,item] of requested.entries()){
    try{
-     const response=await fetch(url.replace(/\/$/,'')+'/functions/v1/search-prices',{
-       method:'POST',headers:{'Content-Type':'application/json',apikey:key,Authorization:'Bearer '+key},
-       body:JSON.stringify({query:item.name}),signal:AbortSignal.timeout(35000)
-     });
-     if(!response.ok)throw Error('HTTP '+response.status);
-     const data=await response.json();
+     const data=await fetchItemPrice(url,key,item);
      if(revision!==editorRevision)return;
-     offers[item.id]=Array.isArray(data.offers)?data.offers:[];
-     alternatives[item.id]=Array.isArray(data.alternatives)?data.alternatives:[];
-     upcoming[item.id]=Array.isArray(data.upcoming)?data.upcoming:[];
-     sourcesByItem[item.id]=data.sources||{};
-     Object.assign(sources,sourcesByItem[item.id]);
+     applyItemOffers(item,data);
      count+=offers[item.id].length+alternatives[item.id].length;
    }catch(error){
      if(revision!==editorRevision)return;
@@ -1184,7 +1247,7 @@ async function recognizeReceipt(file,store){
  finally{await worker.terminate()}
 }
 async function recognizeReceiptWithAI(file,store){
- const {connect}=await import('./shared-lists.js?v=0.23');
+ const {connect}=await import('./shared-lists.js?v=0.24');
  const client=await connect();
  const {data:{session},error}=await client.auth.getSession();
  if(error||!session)throw new Error('Za branje z AI se prijavi v razdelku Moj račun.');
@@ -1338,7 +1401,7 @@ function localNotebookPrices(){
  ]));
  return [...history.values()].sort((a,b)=>b.date.localeCompare(a.date));
 }
-function savePrices(imported){
+function savePrices(imported,publish=true){
  const latest=new Map();
  for(const row of [...readProfile(receiptKey,[]),...imported]){
    const key=JSON.stringify([row.store,receiptName(row.name),amount(row.unit)]);
@@ -1349,7 +1412,7 @@ function savePrices(imported){
  writeProfile(priceLogKey,[...previous,...imported]);
  writeProfile(receiptKey,next);
  receiptHistory=next;
- window.dispatchEvent(new CustomEvent('cn-notebook-save',{detail:imported}));
+ if(publish)window.dispatchEvent(new CustomEvent('cn-notebook-save',{detail:imported}));
  renderSuggestions();
 }
 function rememberProduct(name){
@@ -1445,18 +1508,26 @@ function initProfiles(){
  $('newItem').addEventListener('input',renderSuggestions);
  renderSuggestions();
  for(const store of STORES)$('manualStore').add(new Option(store,store));
- $('manualPriceForm').onsubmit=event=>{
+ $('manualPriceForm').onsubmit=async event=>{
    event.preventDefault();
+   if(!priceAdmin)return;
    const store=$('manualStore').value,name=$('manualName').value.trim(),unit=$('manualUnit').value.trim();
    const price=numericPrice({price:$('manualPrice').value});
    if(!STORES.includes(store)||!receiptName(name)||price===null||(unit&&!amount(unit))){
      $('manualStatus').textContent='Preveri trgovino, izdelek, pakiranje in ceno.';
      return;
    }
-   try{savePrices([{store,name,unit:unit||(amount(name)?name:''),price,manual:true,date:couponDay.format(new Date())}])}
-   catch{$('manualStatus').textContent='Shranjevanje cene ni uspelo.';return}
+   const row={store,name,unit:unit||(amount(name)?name:''),price,manual:true,date:couponDay.format(new Date())};
+   const submit=event.currentTarget.querySelector('button');
+   submit.disabled=true;
+   try{
+     const {syncPrices}=await import('./price-notebook.js?v=0.24');
+     if(!await syncPrices([row]))throw Error();
+     savePrices([row],false);manualRequest=null;void loadManualPrices();
+   }catch{$('manualStatus').textContent='Shranjevanje ni uspelo. Preveri povezavo in skrbniško prijavo.';return}
+   finally{submit.disabled=false}
    $('manualName').value=$('manualUnit').value=$('manualPrice').value='';
-   $('manualStatus').textContent='Cena je shranjena v tem profilu.';
+   $('manualStatus').textContent='Cena je shranjena v ceniku trgovca.';
    render();
  };
 }
