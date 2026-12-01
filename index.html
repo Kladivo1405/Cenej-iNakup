@@ -115,6 +115,7 @@ input::placeholder{color:#a4b0a6}
 .coupon-choice button+a,.coupon-choice select+a{display:block;margin-top:7px}
 @media(min-width:600px){.offer-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media(max-width:430px){.app-nav a{font-size:14px;gap:4px}}
+#listWinner{margin-bottom:12px;text-align:left} #listWinner img{width:32px;height:32px;object-fit:contain;vertical-align:middle;margin-right:8px} [hidden]{display:none!important}
 </style></head><body><header><div><h1 class="brand-mark">Listk</h1></div></header><main>
 <nav class="app-nav" aria-label="Pogledi aplikacije">
  <a href="#seznami" id="overviewTab" aria-current="page">Seznami</a>
@@ -132,7 +133,7 @@ input::placeholder{color:#a4b0a6}
  <form id="codeForm" hidden><p><label>Potrditvena koda iz e-pošte <input id="loginCode" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]+" required></label></p>
  <button class="primary">Potrdi račun</button> <button id="resendCode" type="button" class="soft">Ponovno pošlji</button>
  <button id="changeEmail" type="button" class="light">Nazaj</button></form></details></div>
- <div id="accountSignedIn" hidden><div class="row"><span id="sharedUser"></span><button id="googleLogout" type="button" class="light">Odjava</button></div></div>
+ <div id="accountSignedIn" hidden><div class="row"><span id="sharedUser"></span><small id="adminBadge" hidden>Skrbnik cen</small><button id="googleLogout" type="button" class="light">Odjava</button></div></div>
  <p id="authStatus" role="status"></p></section>
  <div class="list-page-heading"><h2 id="overviewHeading" tabindex="-1">Nakupovalni seznami</h2></div>
  <div id="listCards"></div><div id="sharedCards"></div>
@@ -144,6 +145,7 @@ input::placeholder{color:#a4b0a6}
 <section id="listView" aria-labelledby="listHeading" hidden>
  <div class="list-page-heading"><h2 id="listHeading" tabindex="-1">Moj nakupovalni listek</h2><a href="#seznami">← Seznami</a></div>
  <div class="card shopping-list">
+  <button type="button" class="soft" id="listWinner" hidden></button>
   <div class="list-progress" id="editorProgress"><div class="progress-track"><span class="progress-fill"></span></div><span class="progress-count"></span></div>
   <p id="editorStatus" role="status"></p>
   <form class="add product-search" id="productForm">
@@ -206,7 +208,7 @@ input::placeholder{color:#a4b0a6}
   <div id="priceSummary"><div class="summary"><small>Najcenejša popolna košarica (glede na tvoje izbire)</small><div><strong id="winner">—</strong></div><div id="winnerNote" style="font-size:13px;color:#c5d7ca">Dodaj izdelke in poišči cene.</div><p id="infoSummary" style="margin-top:8px;font-size:13px;color:#c5d7ca"></p></div><div class="notice" style="margin-top:12px"><label><input id="infoMode" type="checkbox" style="width:auto;margin-right:8px">Vključi primerljive ponudbe z nepotrjeno ceno (informativno)</label><div class="status" style="margin-top:5px">Cene niso nujno aktualne. Pri izračunu so jasno označene.</div></div></div>
  </div>
  <div id="priceStores"><h2 style="margin:22px 3px 13px" id="storesHeading" tabindex="-1">Košarice po trgovinah</h2><div id="storeNav" class="store-navigation" role="group" aria-labelledby="storesHeading"></div><div id="stores"></div>
-<details id="manualPrices" class="card"><summary>Vnesi ceno</summary>
+<details hidden id="manualPrices" class="card"><summary>Vnesi ceno</summary>
 <p class="muted">Ob prijavi se vnesena cena shrani tudi v skupni cenik trgovca v zasebni bazi.</p>
 <form id="manualPriceForm" style="display:grid;gap:10px;margin-top:10px">
 <label>Trgovina <select id="manualStore" required><option value="">Izberi trgovino</option></select></label>
@@ -227,4 +229,4 @@ input::placeholder{color:#a4b0a6}
  <div class="picker-controls"><label>Razvrsti <select id="offerSort"><option value="promotion">Najprej akcije</option><option value="unit">Cena na enoto</option><option value="price">Cena pakiranja</option></select></label><button id="offerReset" type="button" class="light">Samodejna izbira</button></div></div>
  <div id="offerGroups"></div>
 </dialog>
-</main><script src="./vendor/supabase/supabase.js"></script><script src="./app.js?v=0.23"></script><script type="module" src="./shared-lists.js?v=0.23"></script><script type="module" src="./price-notebook.js?v=0.23"></script></body></html>
+</main><script src="./vendor/supabase/supabase.js"></script><script src="./app.js?v=0.24"></script><script type="module" src="./shared-lists.js?v=0.24"></script><script type="module" src="./price-notebook.js?v=0.24"></script></body></html>

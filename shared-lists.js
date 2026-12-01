@@ -52,6 +52,10 @@ async function syncAccount(user) {
   if (account?.id === user?.id && account) return;
   if(sharedEditor)selectEditor(null,activeList().items);
   account = user;
+  priceAdmin=false;
+  byId('manualPrices').hidden=byId('adminBadge').hidden=true;
+  render();
+  if(user)void refreshAdmin(user.id);
   window.dispatchEvent(new Event('cn-notebook-account'));
   generation++;
   current = '';
@@ -84,6 +88,25 @@ async function syncAccount(user) {
     }
     await refreshLists();
   } catch (error) { status(error.message); }
+}
+
+async function refreshAdmin(id){
+  try{
+    const allowed=await query(client.rpc('is_price_admin'));
+    if(account?.id!==id || allowed!==true)return;
+    priceAdmin=true;
+    byId('manualPrices').hidden=byId('adminBadge').hidden=false;
+    render();
+    const rows=localNotebookPrices();
+    if(rows.length){
+      const {syncPrices}=await import('./price-notebook.js?v=0.24');
+      if(account?.id!==id)return;
+      if(await syncPrices(rows)){
+        manualRequest=null;
+        if(!byId('pricesView').hidden||!byId('listView').hidden)void loadManualPrices();
+      }
+    }
+  }catch{byId('notebookSyncStatus').textContent='Prenos cen lahko ponoviš z gumbom za prenos iz naprave.'}
 }
 
 function hideLink() {
