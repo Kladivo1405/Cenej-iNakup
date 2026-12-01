@@ -30,7 +30,7 @@ public final class MainActivity extends Activity {
             finish();
         } catch (ActivityNotFoundException error) {
             new AlertDialog.Builder(this)
-                .setTitle("CenejšiNakup")
+                .setTitle("Listk")
                 .setMessage("Za odpiranje aplikacije namesti spletni brskalnik.")
                 .setPositiveButton("Zapri", new DialogInterface.OnClickListener() {
                     @Override
