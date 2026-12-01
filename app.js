@@ -734,11 +734,30 @@ function renderShoppingLists(){
  $('listHeading').textContent=current.name;
  updateProgress($('editorProgress'),items);
 }
-$('newListForm').onsubmit=event=>{
+$('shareNewList').ontoggle=()=>{
+ const field=$('newMemberEmail');
+ field.disabled=!$('shareNewList').open;
+ field.required=!field.disabled;
+};
+$('newListForm').onsubmit=async event=>{
  event.preventDefault();
  if(busy)return;
  const input=$('newListName'),name=input.value.trim();
  if(!name)return;
+ const form=event.currentTarget,email=$('shareNewList').open?$('newMemberEmail').value.trim():'';
+ $('newListStatus').textContent='';
+ if(email){
+   const button=form.querySelector('button');
+   if(button.disabled)return;
+   button.disabled=true;
+   try{
+     const {createWithMember}=await import('./shared-lists.js?v=0.21');
+     await createWithMember(name,email);
+     form.reset();$('shareNewList').open=false;$('createList').open=false;
+   }catch(error){$('newListStatus').textContent=error.message;}
+   finally{button.disabled=false;}
+   return;
+ }
  const id=crypto.randomUUID();
  listState.lists.push({id,name,items:[]});
  input.value='';
@@ -1078,7 +1097,7 @@ async function recognizeReceipt(file,store){
  finally{await worker.terminate()}
 }
 async function recognizeReceiptWithAI(file,store){
- const {connect}=await import('./shared-lists.js?v=0.18');
+ const {connect}=await import('./shared-lists.js?v=0.21');
  const client=await connect();
  const {data:{session},error}=await client.auth.getSession();
  if(error||!session)throw new Error('Za branje z AI se prijavi v razdelku Moj račun.');
