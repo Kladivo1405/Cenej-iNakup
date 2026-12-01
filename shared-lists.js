@@ -14,7 +14,7 @@ if (invitation) {
   history.replaceState(null, '', address);
 }
 
-let client, account, lists = [], current = '', generation = 0, rowsSignature = '';
+let client, account, lists = [], current = '', generation = 0;
 let updating = false;
 const status = message => { byId('sharedStatus').textContent = message; };
 
@@ -50,6 +50,7 @@ function action(handler) {
 
 async function syncAccount(user) {
   if (account?.id === user?.id && account) return;
+  if(sharedEditor)selectEditor(null,activeList().items);
   account = user;
   window.dispatchEvent(new Event('cn-notebook-account'));
   generation++;
@@ -69,7 +70,6 @@ async function syncAccount(user) {
   byId('sharedMembers').hidden = true;
   byId('sharedMemberRows').replaceChildren();
   hideLink();
-  byId('sharedItems').replaceChildren();
   if (!user) return;
   try {
     const token = sessionStorage.getItem(inviteKey), revision = generation;
@@ -97,6 +97,7 @@ async function refreshLists(onlyChanges=false) {
   if (revision !== generation || !account) return;
   if(onlyChanges && JSON.stringify(lists)===JSON.stringify(results))return;
   lists = results;
+  if(sharedEditor && !lists.some(list=>list.id===sharedEditor.id))selectEditor(null,activeList().items);
   const cards=byId('sharedCards');
   cards.replaceChildren();
   for(const list of lists){
@@ -104,7 +105,7 @@ async function refreshLists(onlyChanges=false) {
     button.type='button';
     button.className='list-card';
     button.textContent=list.name+' · Skupni listek';
-    button.onclick=action(async()=>{ await openList(list.id); revealShared(); });
+    button.onclick=action(async()=>{ await enterEditor(list); });
     cards.append(button);
   }
   const select = byId('sharedSelect');
@@ -117,15 +118,13 @@ async function openList(id) {
   current = id;
   byId('sharedSelect').value=id;
   generation++;
-  rowsSignature = '';
   hideLink();
-  byId('sharedItems').replaceChildren();
   byId('sharedBasket').hidden = !id;
   const owner = lists.some(list => list.id === id && list.owner_id === account?.id);
   byId('sharedInvite').hidden = !owner;
   byId('sharedMembers').hidden = !owner;
   byId('sharedMemberRows').replaceChildren();
-  await Promise.all([refreshRows(), owner ? refreshMembers() : undefined]);
+  if(owner)await refreshMembers();
 }
 
 async function refreshMembers() {
@@ -159,60 +158,55 @@ async function refreshMembers() {
   }
 }
 
-async function refreshRows() {
-  if (!account || !current) return;
-  const listId = current, revision = generation;
-  const rows = await query(client.from('shared_list_items')
-    .select('id,name,qty,bought').eq('list_id',listId).order('created_at').order('id'));
-  if (revision !== generation) return;
-  if (!rows.length && !lists.some(list => list.id === listId && list.owner_id === account.id)) {
-    const available = await query(client.from('shared_lists').select('id').eq('id', listId).maybeSingle());
-    if (revision !== generation) return;
-    if (!available) {
-      status('Dostop do tega listka je bil odvzet.');
-      await refreshLists();
-      return;
+function loadRows(id){
+  return query(client.from('shared_list_items').select('id,name,qty,bought')
+    .eq('list_id',id).order('created_at').order('id'));
+}
+
+async function enterEditor(list){
+  if(!account || !list)return;
+  const user=account.id, start=editorRevision;
+  const rows=await loadRows(list.id);
+  if(account?.id!==user || start!==editorRevision)return;
+  let serial=0;
+  async function reload(){
+    const request=++serial;
+    const latest=await loadRows(list.id);
+    if(sharedEditor!==editor || request!==serial)return;
+    if(!latest.length){
+      const available=await query(client.from('shared_lists').select('id').eq('id',list.id).maybeSingle());
+      if(sharedEditor!==editor || request!==serial)return;
+      if(!available){
+        selectEditor(null,activeList().items);
+        location.hash='seznami';
+        status('Dostop do listka je bil odvzet.');
+        await refreshLists();
+        return;
+      }
+    }
+    $('editorStatus').textContent='';
+    if(JSON.stringify(items)!==JSON.stringify(latest)){
+      items=latest;
+      render();
     }
   }
-  const signature = JSON.stringify(rows);
-  if (signature === rowsSignature) return;
-  rowsSignature = signature;
-  const container = byId('sharedItems');
-  container.replaceChildren();
-  for (const row of rows) {
-    const line = document.createElement('div');
-    line.className = 'line row';
-    const label = document.createElement('label');
-    const checkbox = document.createElement('input');
-    checkbox.type = 'checkbox';
-    checkbox.style.width = 'auto';
-    checkbox.checked = row.bought;
-    const text = document.createElement(row.bought ? 's' : 'span');
-    text.textContent = ' ' + row.qty + ' × ' + row.name;
-    label.append(checkbox, text);
-    checkbox.onchange = async () => {
-      checkbox.disabled = true;
-      try {
-        await query(client.from('shared_list_items').update({bought: checkbox.checked}).eq('id', row.id).eq('list_id',listId));
-        await refreshRows();
-      } catch (error) {
-        checkbox.checked = row.bought;
-        status(error.message);
-      } finally { checkbox.disabled = false; }
-    };
-    const remove = document.createElement('button');
-    remove.type = 'button';
-    remove.className = 'delete';
-    remove.textContent = '✕';
-    remove.setAttribute('aria-label', 'Odstrani ' + row.name);
-    remove.onclick = action(async () => {
-      await query(client.from('shared_list_items').delete().eq('id',row.id).eq('list_id',listId));
-      await refreshRows();
-    });
-    line.append(label, remove);
-    container.append(line);
+  async function change(operation,args){
+    const table=()=>client.from('shared_list_items');
+    if(operation==='add' || operation==='quantity'){
+      await query(client.rpc('adjust_shared_item',{target:list.id,product_name:args.name??null,
+        row_id:args.id??null,delta:args.delta??1}));
+    }else if(operation==='check'){
+      await query(table().update({bought:args.bought}).eq('list_id',list.id).eq('id',args.id));
+    }else if(operation==='remove'){
+      await query(table().delete().eq('list_id',list.id).eq('id',args.id));
+    }else if(operation==='clear' && args.ids.length){
+      await query(table().delete().eq('list_id',list.id).in('id',args.ids));
+    }
+    await reload();
   }
-  if (!rows.length) container.textContent = 'Skupni listek je prazen.';
+  const editor={id:list.id,name:list.name,change,reload};
+  selectEditor(editor,rows);
+  location.hash='listek';
 }
 
 const pendingEmailKey = 'cn_signup_email';
@@ -271,16 +265,12 @@ byId('googleLogout').onclick = authAction(async () => {
   authStatus('Odjavljen si.');
 });
 if (sessionStorage.getItem(pendingEmailKey)) showCode(sessionStorage.getItem(pendingEmailKey));
-function revealShared(){
-  byId('sharedTools').open=true;
-  byId('sharedTools').scrollIntoView({block:'start'});
-}
 export async function createWithMember(name,email){
   const db=await connect();
   if(!account)throw new Error('Najprej se prijavi v razdelku Moj račun.');
   current=await query(db.rpc('share_list_by_email',{member_email:email,list_name:name}));
   await refreshLists();
-  revealShared();
+  await enterEditor(lists.find(list=>list.id===current));
   status('Skupni listek je ustvarjen. Oba ga lahko urejata.');
 }
 byId('memberForm').onsubmit=action(async()=>{
@@ -298,17 +288,11 @@ byId('sharedCreate').onsubmit = action(async () => {
   current = await query(client.rpc('create_shared_list',{list_name:name,initial_items:initial}));
   input.value = '';
   await refreshLists();
+  await enterEditor(lists.find(list=>list.id===current));
   status('Skupni listek je ustvarjen.');
 });
 byId('sharedSelect').onchange = action(event => openList(event.target.value));
-byId('sharedAdd').onsubmit = action(async () => {
-  const input = byId('sharedProduct');
-  const name = input.value.trim();
-  if (!name || !current) return;
-  await query(client.from('shared_list_items').insert({list_id:current,name}));
-  input.value = '';
-  await refreshRows();
-});
+byId('openShared').onclick=action(()=>enterEditor(lists.find(list=>list.id===current)));
 byId('sharedInvite').onclick = action(async () => {
   const token = await query(client.rpc('invite_to_shared_list',{target:current}));
   const link = new URL(appUrl);
@@ -331,7 +315,8 @@ byId('sharedCopyLink').onclick = action(async () => {
 connect().catch(error => authStatus(error.message));
 if (invitation) status('Prijavi se v razdelku Moj račun, da se pridružiš listku.');
 setInterval(() => {
-  if (!document.hidden && !updating && byId('sharedTools').open) refreshRows().catch(error => status(error.message));
+  const editor=sharedEditor;
+  if(editor && !document.hidden)editor.reload().catch(error=>{if(sharedEditor===editor)$('editorStatus').textContent=error.message;});
 }, 4000);
 
 setInterval(()=>{

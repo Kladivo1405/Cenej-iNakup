@@ -139,6 +139,7 @@ input::placeholder{color:#a4b0a6}
  <div class="list-page-heading"><h2 id="listHeading" tabindex="-1">Moj nakupovalni listek</h2><a href="#seznami">← Seznami</a></div>
  <div class="card shopping-list">
   <div class="list-progress" id="editorProgress"><div class="progress-track"><span class="progress-fill"></span></div><span class="progress-count"></span></div>
+  <p id="editorStatus" role="status"></p>
   <form class="add product-search" id="productForm">
    <input id="newItem" type="search" placeholder="Poišči ali vpiši izdelek" aria-label="Poišči ali vpiši izdelek" autocomplete="off" maxlength="100">
    <button id="addBtn" type="submit" class="primary">Dodaj</button>
@@ -176,8 +177,7 @@ input::placeholder{color:#a4b0a6}
 <p id="sharedLinkRow" hidden><label>Povezava za eno pridružitev <input id="sharedLink" readonly></label><button id="sharedCopyLink" type="button" class="light">Kopiraj povezavo</button></p>
 <div id="sharedMembers" hidden><details><summary>Dodaj uporabnika</summary><form id="memberForm"><label>E-pošta registriranega uporabnika <input id="memberEmail" type="email" required></label><button class="primary">Dodaj</button></form></details><h3>Dostop do listka</h3><div id="sharedMemberRows"></div></div>
 <div id="sharedBasket" hidden>
-<form id="sharedAdd" class="add"><input id="sharedProduct" placeholder="Dodaj skupni izdelek" aria-label="Skupni izdelek" maxlength="100" required><button class="primary">Dodaj</button></form>
-<div id="sharedItems"></div>
+<button type="button" class="primary" id="openShared">Odpri listek</button>
 </div></div>
 <p id="sharedStatus" class="status" role="status"></p>
 </details>
@@ -217,4 +217,4 @@ input::placeholder{color:#a4b0a6}
  <div class="picker-controls"><label>Razvrsti <select id="offerSort"><option value="promotion">Najprej akcije</option><option value="unit">Cena na enoto</option><option value="price">Cena pakiranja</option></select></label><button id="offerReset" type="button" class="light">Samodejna izbira</button></div></div>
  <div id="offerGroups"></div>
 </dialog>
-</main><script src="./vendor/supabase/supabase.js"></script><script src="./app.js?v=0.21"></script><script type="module" src="./shared-lists.js?v=0.21"></script><script type="module" src="./price-notebook.js?v=0.21"></script></body></html>
+</main><script src="./vendor/supabase/supabase.js"></script><script src="./app.js?v=0.22"></script><script type="module" src="./shared-lists.js?v=0.22"></script><script type="module" src="./price-notebook.js?v=0.22"></script></body></html>
