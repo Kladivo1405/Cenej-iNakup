@@ -112,7 +112,7 @@ async function refreshAdmin(id){
     render();
     const rows=localNotebookPrices();
     if(rows.length){
-      const {syncPrices}=await import('./price-notebook.js?v=0.35');
+      const {syncPrices}=await import('./price-notebook.js?v=0.36');
       if(account?.id!==id)return;
       if(await syncPrices(rows)){
         manualRequest=null;
@@ -133,6 +133,7 @@ async function refreshLists(onlyChanges=false) {
   if (revision !== generation || !account) return;
   if(onlyChanges && JSON.stringify(lists)===JSON.stringify(results))return;
   lists = results;
+  spending.setLists(lists);
   if(sharedEditor && !lists.some(list=>list.id===sharedEditor.id))selectEditor(null,activeList().items);
   const cards=byId('sharedCards');
   cards.replaceChildren();
