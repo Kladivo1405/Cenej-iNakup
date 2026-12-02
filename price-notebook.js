@@ -1,7 +1,6 @@
-import {connect} from './shared-lists.js?v=0.36';
+import {connect} from './shared-lists.js?v=0.37';
 
 const retailers = new Map([['Lidl','lidl'],['Hofer','hofer'],['Spar','spar'],['Tuš','tus'],['Mercator','mercator'],['Eurospin','eurospin']]);
-const button = document.getElementById('notebookSync');
 const status = document.getElementById('notebookSyncStatus');
 
 function localRow(row) {
@@ -20,11 +19,11 @@ function localRow(row) {
   };
 }
 
-export async function syncPrices(rows) {
+export async function syncPrices(rows,expected=notebookAccount) {
   let client;
   try { client = await connect(); } catch { return false; }
   const {data:{session}} = await client.auth.getSession();
-  if (!session) return false;
+  if (!session || !expected || session.user.id!==expected) return false;
   if(!rows.length)throw Error('V tem profilu ni cen za prenos.');
   const payload=rows.map(localRow).filter(row => row.retailer_id && row.product_name && typeof row.price_eur==='number'
     && row.price_eur>0 && /^\d{4}-\d{2}-\d{2}$/.test(row.observed_on||'') && row.observed_on>='2000-01-01');
@@ -34,48 +33,69 @@ export async function syncPrices(rows) {
     const {error} = await client.from('personal_product_prices').upsert(payload.slice(i,i+100), {
       onConflict:'user_id,retailer_id,product_name,packaging,observed_on,source_kind,price_eur',
       ignoreDuplicates:true, defaultToNull:false
-    });
+    }).setHeader('Authorization','Bearer '+current.access_token);
     if (error) throw error;
   }
   if(payload.length!==rows.length)throw Error('Uspešno obdelano: '+payload.length+' od '+rows.length+'. Pri preostalih preveri naziv, trgovino, datum in ceno.');
   return true;
 }
 
-button.onclick = async () => {
-  button.disabled = true;
-  status.textContent = 'Prenašam cene …';
-  try {
+let running=false,queued=false;
+async function syncLocalPrices(){
+  if(running){queued=true;return;}
+  const user=notebookAccount,profile=activeProfile;
+  if(!user||!navigator.onLine)return;
+  const current=()=>user===notebookAccount&&profile===activeProfile;
+  running=true;
+  try{
     const rows=localNotebookPrices();
-    if(!rows.length){status.textContent='V tem profilu na napravi ni shranjenih cen za prenos.';return}
+    if(!rows.length)return;
+    const owner=readProfile('listk_price_history_owner',null)||user;
+    writeProfile('listk_price_history_owner',owner);
+    const mine=rows.filter(row=>(row.notebookOwner||owner)===user);
+    if(!mine.length)return;
+    const key='listk_price_sync_v1:'+user;
+    const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(mine)));
+    const signature=Array.from(new Uint8Array(bytes),b=>b.toString(16).padStart(2,'0')).join('');
+    if(!current()||readProfile(key,null)===signature)return;
     const client=await connect();
-    const {data:{session}}=await client.auth.getSession();
-    if(!session){status.textContent='Za prenos se prijavi v razdelku Moj račun.';return}
     const {data:admin,error}=await client.rpc('is_price_admin');
     if(error)throw error;
-    const direct=rows.filter(row=>admin||!row.manual);
-    const proposals=admin?[]:rows.filter(row=>row.manual);
-    if(direct.length && !await syncPrices(direct))throw Error('Prijavi se in ponovi prenos.');
-    for(const row of proposals)await submitProposal(row);
+    if(!current())return;
+    const direct=mine.filter(row=>admin||!row.manual);
+    if(direct.length&&!await syncPrices(direct,user))return;
+    if(!admin)for(const row of mine.filter(row=>row.manual)){
+      if(!current())return;
+      await submitProposal(row);
+    }
+    if(!current())return;
+    writeProfile(key,signature);
     manualRequest=null;
-    status.textContent='Prenos končan. Preverjene postavke v računu: '+direct.length+'.'+(proposals.length?' Poslano v predal: '+proposals.length+'.':'');
-  } catch(error) {
-    status.textContent='Prenos ni uspel. '+(error.message||'Preveri povezavo.')+' Cene so še vedno na tej napravi.';
-  } finally { button.disabled = false; }
-};
+    status.textContent='';
+    if(!$('pricesView').hidden||!$('listView').hidden)void loadManualPrices();
+  }catch{
+    if(current())status.textContent='Nekatere cene še čakajo na prenos. Aplikacija bo poskusila znova.';
+  }finally{
+    running=false;
+    if(queued){queued=false;void syncLocalPrices();}
+  }
+}
+window.addEventListener('cn-notebook-account',()=>{status.textContent='';void syncLocalPrices();});
+window.addEventListener('cn-profile-changed',()=>{status.textContent='';void syncLocalPrices();});
+window.addEventListener('online',syncLocalPrices);
+window.addEventListener('cn-notebook-save',syncLocalPrices);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)void syncLocalPrices();});
+setInterval(()=>{if(!document.hidden)void syncLocalPrices();},60000);
+void syncLocalPrices();
 
-window.addEventListener('cn-notebook-save', event => {
-  void syncPrices(event.detail).catch(() => {
-    status.textContent = 'Cena je shranjena na tej napravi. Prenos v račun lahko ponoviš tukaj.';
-  });
-});
-
-
-export async function submitProposal(row){
+export async function submitProposal(row,expected=notebookAccount){
   const db=await connect(), entry=localRow(row);
+  const {data:{session}}=await db.auth.getSession();
+  if(!session||session.user.id!==expected)throw Error('Za oddajo se znova prijavi.');
   const {error}=await db.rpc('submit_price_proposal',{
     shop:entry.retailer_id,item:entry.product_name,packaging:entry.packaging,eur:entry.price_eur,
     qty:entry.quantity_value,measure:entry.quantity_unit,day:entry.observed_on
-  });
+  }).setHeader('Authorization','Bearer '+session.access_token);
   if(error)throw error;
 }
 

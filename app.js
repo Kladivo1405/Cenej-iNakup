@@ -850,6 +850,7 @@ function showView(focus=false){
  }
  window.dispatchEvent(new Event('wallet-view'));
  $('overviewTools').hidden=view!=='overview';
+ if(view==='overview'||view==='list')$(view==='overview'?'overviewReceipt':'listReceipt').append($('receiptPanel'));
  if(view==='analytics')spending.render();
  if(view==='list')schedulePreview();
  if(view==='prices'){
@@ -857,7 +858,7 @@ function showView(focus=false){
    void refreshCoupons();
    void refreshRetailerArchive();
  }
- if(location.hash==='#nastavitve'){
+ if(location.hash==='#nastavitve'&&priceAdmin){
    $('connectionSettings').open=true;
    if(focus)$('sburl').focus();
  }else if(focus){
@@ -889,6 +890,8 @@ async function editShared(operation, args){
 function selectEditor(editor,rows){
  if(offerDialog.open)offerDialog.close();
  sharedEditor=editor;
+ $('sharedTools').open=false;
+ $('sharedTools').hidden=!editor?.owner;
  items=rows;
  editorRevision++;
  busy=false;
@@ -997,7 +1000,7 @@ $('newListForm').onsubmit=async event=>{
    if(button.disabled)return;
    button.disabled=true;
    try{
-     const {createWithMember}=await import('./shared-lists.js?v=0.36');
+     const {createWithMember}=await import('./shared-lists.js?v=0.37');
      await createWithMember(name,email);
      form.reset();$('shareNewList').open=false;$('createList').open=false;
    }catch(error){$('newListStatus').textContent=error.message;}
@@ -1220,7 +1223,7 @@ async function loadManualPrices(){
  if(manualRequest?.signature===signature && Date.now()<manualRequest.expires)return;
  const request={signature,expires:Infinity};manualRequest=request;
  try{
-   const db=await (await import('./shared-lists.js?v=0.36')).connect();
+   const db=await (await import('./shared-lists.js?v=0.37')).connect();
    const prices=[];
    for(let i=0;i<names.length;i+=100){
      const {data,error}=await db.rpc('list_manual_prices',{names:names.slice(i,i+100)});
@@ -1275,8 +1278,8 @@ async function search(itemToRetry){
  const url=localStorage.getItem('cn_sb_url'),key=localStorage.getItem('cn_sb_key');
  if(!url||!isPublicSupabaseKey(key||'')){
    location.hash='cene';showView(true);
-   $('progress').textContent='Najprej shrani povezavo s Supabase.';
-   $('priceSettings').hidden=false;
+   $('progress').textContent=priceAdmin?'Najprej shrani povezavo s Supabase.':'Povezava s cenikom ni na voljo.';
+   $('priceSettings').hidden=!priceAdmin;
    return;
  }
  $('priceSettings').hidden=true;
@@ -1435,7 +1438,7 @@ async function recognizeReceipt(file,store){
  finally{await worker.terminate()}
 }
 async function recognizeReceiptWithAI(file,store){
- const {connect}=await import('./shared-lists.js?v=0.36');
+ const {connect}=await import('./shared-lists.js?v=0.37');
  const client=await connect();
  const {data:{session},error}=await client.auth.getSession();
  if(error||!session)throw new Error('Za branje z AI se prijavi v razdelku Moj račun.');
@@ -1592,12 +1595,12 @@ function initReceiptImport(){
      const save=$('receiptForm').querySelector('button[type=submit]');
      save.disabled=true;
      try{
-       const {syncPrices}=await import('./price-notebook.js?v=0.36');
+       const {syncPrices}=await import('./price-notebook.js?v=0.37');
        if(await syncPrices(entries)){
          receiptMessage='Shranjeno v skupni cenik trgovca: '+entries.length+'.';
          manualRequest=null;void loadManualPrices();
-       }else receiptMessage='Shranjeno na napravi. Za objavo se prijavi in izberi prenos cen iz naprave.';
-     }catch{receiptMessage='Shranjeno na napravi. Prenos v cenik ni uspel. Ponovi ga z gumbom za prenos cen iz naprave.'}
+       }else receiptMessage='Shranjeno na napravi. Po prijavi se bodo cene prenesle samodejno.';
+     }catch{receiptMessage='Shranjeno na napravi. Prenos v cenik ni uspel. Aplikacija bo prenos ponovila samodejno.'}
      finally{save.disabled=false}
    }
    if(invalidCount){
@@ -1618,11 +1621,14 @@ function initReceiptImport(){
 function localNotebookPrices(){
  const entries=[...receiptHistory,...readProfile(priceLogKey,[])];
  const history=new Map(entries.map(row=>[
-   JSON.stringify([row.store,normalize(row.name),amount(row.unit),row.date,row.price,Boolean(row.manual)]),row
+   JSON.stringify([row.store,normalize(row.name),amount(row.unit),row.date,row.price,Boolean(row.manual),row.notebookOwner||'']),row
  ]));
  return [...history.values()].sort((a,b)=>String(b.date||'').localeCompare(String(a.date||'')));
 }
+let notebookAccount=null;
+window.addEventListener('wallet-account',event=>{notebookAccount=event.detail;});
 function savePrices(imported,publish=true){
+ if(notebookAccount)imported=imported.map(row=>({...row,notebookOwner:notebookAccount}));
  const latest=new Map();
  for(const row of [...readProfile(receiptKey,[]),...imported]){
    const key=JSON.stringify([row.store,receiptName(row.name),amount(row.unit)]);
@@ -1668,6 +1674,7 @@ function renderSuggestions(){
  }
 }
 function renderProfiles(){
+ $('legacyProfiles').hidden=profiles.length<2;
  const select=$('profileSelect');
  select.replaceChildren(...profiles.map(p=>new Option(p.name,p.id)));
  select.value=activeProfile;
@@ -1708,27 +1715,12 @@ function switchProfile(id){
  $('manualStatus').textContent='';
  $('profileStatus').textContent='';
  renderProfiles();
+ window.dispatchEvent(new Event("cn-profile-changed"));
  render();
 }
 function initProfiles(){
  renderProfiles();
  $('profileSelect').onchange=event=>switchProfile(event.target.value);
- $('profileForm').onsubmit=event=>{
-   event.preventDefault();
-   const input=$('profileName'),name=input.value.trim();
-   if(!normalize(name)||profiles.some(profile=>normalize(profile.name)===normalize(name))){
-     $('profileStatus').textContent='Vnesi novo, različno ime profila.';
-     return;
-   }
-   if(!profileReady())return;
-   const profile={id:crypto.randomUUID(),name};
-   const next=[...profiles,profile];
-   localStorage.setItem(profilesKey,JSON.stringify(next));
-   profiles=next;
-   switchProfile(profile.id);
-   input.value='';
-   $('newProfile').open=false;
- };
  $('newItem').addEventListener('input',renderSuggestions);
  renderSuggestions();
  for(const store of STORES)$('manualStore').add(new Option(store,store));
@@ -1745,7 +1737,7 @@ function initProfiles(){
    const submit=event.currentTarget.querySelector('button');
    submit.disabled=true;
    try{
-     const {syncPrices,submitProposal}=await import('./price-notebook.js?v=0.36');
+     const {syncPrices,submitProposal}=await import('./price-notebook.js?v=0.37');
      if(priceAdmin){
        savePrices([row],false);
        if(!await syncPrices([row]))throw Error('Za objavo se prijavi.');
@@ -1768,7 +1760,6 @@ if(!localStorage.getItem('cn_sb_url')&&!localStorage.getItem('cn_sb_key')){
  localStorage.setItem('cn_sb_key',accountPublicKey);
 }
 initProfiles();
-if(new URLSearchParams(location.search).has('povabilo')||location.hash.startsWith('#povabilo=')||sessionStorage.getItem('cn_pending_shared_invite'))$('sharedTools').open=true;
 showView();
 initReceiptImport();
 $('infoMode').checked=includeUnverified;$('infoMode').onchange=e=>{includeUnverified=e.target.checked;writeProfile(infoKey,includeUnverified);render()};$('productForm').onsubmit=event=>{event.preventDefault();add();$('newItem').focus()};$('refresh').onclick=()=>search();$('clear').onclick=()=>{if(confirm('Izbrišem vse postavke na tem seznamu?')){if(sharedEditor)return editShared('clear',{ids:items.map(item=>item.id)});for(const item of [...items])for(const store of STORES)delete choices[legacyChoiceKey(item,store)];items=[];offers={};alternatives={};upcoming={};sourcesByItem={};failures={};persist();render()}};
@@ -1780,6 +1771,7 @@ function isPublicSupabaseKey(key){
  }catch{return false}
 }
 $('save').onclick=()=>{
+ if(!priceAdmin)return;
  const url=$('sburl').value.trim().replace(/\/$/,'');
  const key=$('sbkey').value.trim();
  if(!/^https:\/\/[a-z0-9-]+\.supabase\.co$/i.test(url)||!isPublicSupabaseKey(key)){

@@ -32,7 +32,7 @@ const spending=(()=>{
     if(data.name&&paid.value==='')controls.open=true;
     row.append(controls);
   }
-  const db=async()=>(await import('./shared-lists.js?v=0.36')).connect();
+  const db=async()=>(await import('./shared-lists.js?v=0.37')).connect();
   let generation=0;
   function setLists(lists){
     for(const [id,label] of [['spView','Moja poraba'],['spTarget','Samo moja poraba']]){
