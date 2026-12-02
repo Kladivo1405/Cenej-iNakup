@@ -158,11 +158,18 @@ function packageQuantity(name:string,weight="",description=""){
 }
 const measuredPackage=/\b(?:(?:\d+\s*[x×]\s*)?\d+(?:[.,]\d+)?\s*(?:kg|g|ml|cl|dl|l|kos(?:ov|i|a)?|kom|list(?:ov|i|a)?|rol(?:ic[ae]?|e|a)?|zvitk(?:ov|i|a)))\b/gi;
 // Keep retailer spellings for network lookups, and one token for comparing names.
-function ketchupSpellings(term:string){
- return /\b(?:ke[čc]ap|ketchup)\b/i.test(term)
-   ?["kečap","ketchup"].map(word=>term.replace(/\b(?:ke[čc]ap|ketchup)\b/gi,word)):[term];
+function productSpellings(term:string){
+ if(/\b(?:ke[čc]ap|ketchup)\b/i.test(term))
+   return ["kečap","ketchup"].map(word=>term.replace(/\b(?:ke[čc]ap|ketchup)\b/gi,word));
+ if(/\bgres\b/i.test(term))
+   return ["pšenični zdrob","gres","griz"].map(word=>term.replace(/\bgres\b/gi,word));
+ return [term];
 }
-function matchingText(text:string){return norm(text).replace(/\bkecap\b/g,"ketchup");}
+function matchingText(text:string){
+ const key=norm(text).replace(/\bkecap\b/g,"ketchup");
+ if(/\b(?:koruzn|rizev|pirin|ajdov|ovsen)\w*\b/.test(key))return key.replace(/\b(?:gres|griz)\b/g,"zdrob");
+ return key.replace(/\b(?:psenicni zdrob|zdrob psenicni|griz)\b/g,"gres");
+}
 function searchWords(q:string){
  return matchingText(q.replace(measuredPackage," "))
    .split(" ").filter(word=>word.length>=3&&/^[a-z]/.test(word)&&!["pak","kos","kom"].includes(word));
@@ -431,8 +438,8 @@ function tusProductPricing(html:string,price:number|null){
 async function searchTus(q:string){
  const terms=discoveryTerms(q);
  if(!terms.length)return [];
- const storefront=ketchupSpellings(terms.join(" ")).map(term=>tusStoreLinks(term));
- const catalogues=ketchupSpellings(terms[0]).map(term=>tusApiLinks(q,term));
+ const storefront=productSpellings(terms.join(" ")).map(term=>tusStoreLinks(term));
+ const catalogues=productSpellings(terms[0]).map(term=>tusApiLinks(q,term));
  const [stores,apis,category]=await Promise.all([
    Promise.allSettled(storefront),Promise.allSettled(catalogues),
    (productType(q)==="laundry"?tusLaundryCards():Promise.resolve([])).catch(()=>[])
@@ -721,7 +728,7 @@ async function searchLidlListings(q:string,upcoming=false){
   if(!terms.length)return [];
   const alias=lidlAlias(q);
   const term=/\balpsko\b/.test(norm(q))?"alpsko mleko":alias?.label??terms.join(" ");
-  const searches=ketchupSpellings(term).map(text=>lidlBase+"/q/search?q="+encodeURIComponent(text));
+  const searches=productSpellings(term).map(text=>lidlBase+"/q/search?q="+encodeURIComponent(text));
   const catalogue=await lidlCatalogueUrls().catch(()=>[]);
   const urls=[...catalogue,...categories.map(path=>lidlBase+path),...(upcoming?[]:searches)];
   const pages=await Promise.allSettled(urls.map(async url=>lidlGridOffers(await lidlPage(url),url,q,upcoming)));
@@ -1191,7 +1198,7 @@ async function searchRetailer(store:"Spar"|"Mercator",q:string,target=parseQuant
   const base=spar?"https://online.spar.si":"https://mercatoronline.si";
   const terms=discoveryTerms(q);
   if(!terms.length)return [];
-  const variants=ketchupSpellings(greekYogurt(q)?"grški":terms.join(" "));
+  const variants=productSpellings(greekYogurt(q)?"grški":terms.join(" "));
   if(spar&&productType(q)==="laundry"&&detergentForm(q)==="liquid")variants.push(["gel za pranje",...laundryTerms(q)].join(" "));
   let paths:string[];
   if(spar){
@@ -1918,7 +1925,7 @@ async function archiveResponse(input:unknown,allStores:boolean){
  const results=await Promise.all([...new Set(input as string[])].map(async query=>{
   const q=rollQuery(query).replace(/\bpračni(?=\s+praš)/gi,"pralni");
   const terms=discoveryTerms(q);
-  const searches=ketchupSpellings(terms.includes("ketchup")?"ketchup":terms[0]??"").map(term=>({term,rule:null as Substitution|null}));
+  const searches=productSpellings(terms.find(word=>word==="ketchup"||word==="gres")??terms[0]??"").map(term=>({term,rule:null as Substitution|null}));
   for(const rule of [hoferSubstitution(q),hoferLaundryAlternative(q),productSubstitution(q),brandSubstitution(q),packageSubstitution(q),...familyAlternatives(q)]){
    if(!rule)continue;
    if(nutellaQuery(q)&&hazelnutSpreadQuery(rule.query))searches.push({term:"nutoka",rule},{term:"namaz",rule});

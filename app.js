@@ -40,9 +40,17 @@ const persist=()=>{
  writeProfile(choicesKey,choices);
 };
 const normalize=s=>String(s||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9%,.]+/g,' ').trim();
-const productSearchKey=text=>normalize(text).replace(/\bkecap\b/g,'ketchup');
+function productSearchKey(text){
+ const key=normalize(text).replace(/\bkecap\b/g,'ketchup');
+ if(/\b(?:koruzn|rizev|pirin|ajdov|ovsen)\w*\b/.test(key))return key.replace(/\b(?:gres|griz)\b/g,'zdrob');
+ return key.replace(/\b(?:psenicni zdrob|zdrob psenicni|griz)\b/g,'gres');
+}
 function manualSearchNames(name){
  const names=[name,receiptName(name)];
+ if(/\bgres\b/.test(productSearchKey(name))){
+   const spelling=/\b(?:p[šs]eni[čc]ni zdrob|zdrob p[šs]eni[čc]ni|gres|griz)\b/gi;
+   return [...new Set(names.flatMap(text=>[text,...['gres','griz','pšenični zdrob','psenicni zdrob'].map(word=>text.replace(spelling,word))]))];
+ }
  if(!/\bketchup\b/.test(productSearchKey(name)))return names;
  return [...new Set(names.flatMap(text=>[text,...['kečap','ketchup','kecap'].map(word=>text.replace(/\b(?:ke[čc]ap|ketchup)\b/gi,word))]))];
 }
@@ -1523,7 +1531,7 @@ function rememberProduct(name){
  preferences=[{name,count:(previous?.count||0)+1},...preferences.filter(product=>normalize(product.name)!==key)].slice(0,200);
  writeProfile(preferencesKey,preferences);
 }
-const commonProducts=['Mleko','Trajno mleko 3,5 % 1 l','Sveže mleko','Kruh','Kajzerica','Jajca 10 kos','Maslo 250 g','Kečap','Grški jogurt 500 g','Poli narezek 150 g','Sir','Čips','Baterije AA','Planinski čaj','Hrenovke','Jabolka','Banane','Krompir','Paradižnik','Pivo','Belo vino','Riž','Testenine','Moka','Kava','Mineralna voda','Sadna kaša','Plenice'];
+const commonProducts=['Mleko','Trajno mleko 3,5 % 1 l','Sveže mleko','Kruh','Kajzerica','Jajca 10 kos','Maslo 250 g','Kečap','Pšenični zdrob','Grški jogurt 500 g','Poli narezek 150 g','Sir','Čips','Baterije AA','Planinski čaj','Hrenovke','Jabolka','Banane','Krompir','Paradižnik','Pivo','Belo vino','Riž','Testenine','Moka','Kava','Mineralna voda','Sadna kaša','Plenice'];
 function renderSuggestions(){
  const target=$('suggestions'),query=normalize($('newItem').value);
  const tokens=query.split(/\s+/).filter(Boolean);
@@ -1532,7 +1540,7 @@ function renderSuggestions(){
  const personal=[...preferences,...receiptHistory];
  for(const product of [...personal,...(query?commonProducts.map(name=>({name})):[])]){
    const key=normalize(product.name);
-   if(key&&key!==query&&tokens.every(token=>key.includes(token)||productSearchKey(product.name).includes(productSearchKey(token)))&&!matches.has(key))matches.set(key,product);
+   if(key&&key!==query&&(tokens.every(token=>key.includes(token))||productSearchKey(query).split(/\s+/).every(token=>productSearchKey(product.name).includes(token)))&&!matches.has(key))matches.set(key,product);
  }
  const ranked=[...matches.entries()].sort(([a,x],[b,y])=>
    (y.count||0)-(x.count||0)||Number(b.startsWith(query))-Number(a.startsWith(query)));
