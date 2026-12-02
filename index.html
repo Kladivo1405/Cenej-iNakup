@@ -122,6 +122,7 @@ input::placeholder{color:#a4b0a6}
 #walletChoices button{display:block;margin:6px 0}
 #walletStores img{width:52px;height:42px;object-fit:contain}
 #walletStores button{display:grid;justify-items:center;gap:4px}
+.sp-total{font-size:2.4rem;letter-spacing:-.04em}.sp-line{display:grid;grid-template-columns: minmax(0,1fr) auto;gap:4px 10px;margin:12px 0}.sp-track{grid-column:1/-1;background:#334138;border-radius:4px;height:7px;overflow:hidden}.sp-track i{height:100%;display:block;background:var(--green,#92da73)}#analyticsView h3{margin:8px 0}#analyticsTab{padding:10px;border-radius:12px;text-decoration:none}.sp-controls{margin-top:8px}
 </style></head><body><header><div><h1 class="brand-mark">Listk</h1></div></header><main>
 <nav class="app-nav" aria-label="Pogledi aplikacije">
  <a href="#seznami" id="overviewTab" aria-current="page">Seznami</a>
@@ -147,13 +148,25 @@ input::placeholder{color:#a4b0a6}
  <details id="searchInbox" hidden><summary>Iskanja brez zadetkov</summary>
  <p id="searchInboxStatus" role="status"></p><div id="searchInboxRows"></div></details>
  <p id="authStatus" role="status"></p></section>
- <div class="list-page-heading"><h2 id="overviewHeading" tabindex="-1">Nakupovalni seznami</h2></div>
+ <div class="list-page-heading"><h2 id="overviewHeading" tabindex="-1">Nakupovalni seznami</h2><a id="analyticsTab" href="#analitika" class="soft">Analitika</a></div>
  <div id="listCards"></div><div id="sharedCards"></div>
  <details class="card" id="createList"><summary>＋ Nov seznam</summary>
  <form id="newListForm"><input id="newListName" aria-label="Ime seznama" placeholder="Ime seznama" maxlength="60" required><details id="shareNewList"><summary>Dodaj uporabnika</summary>
  <label>E-pošta registriranega uporabnika <input id="newMemberEmail" type="email" disabled placeholder="ime@primer.si"></label></details>
  <button class="primary">Ustvari</button><span id="newListStatus" role="status"></span></form></details>
 </section>
+<section id="analyticsView" hidden aria-labelledby="analyticsHeading">
+ <div class="list-page-heading"><h2 id="analyticsHeading" tabindex="-1">Analitika porabe</h2><a href="#seznami">← Seznami</a></div>
+ <div class="card"><label>Mesec <input type="month" id="spMonth"></label>
+ <h3>Poraba</h3><strong id="spTotal" class="sp-total"></strong><p id="spCoverage"></p></div>
+ <div class="card"><div class="row"><h3>Poraba po mesecih</h3><label>Obdobje <select id="spPeriod"><option value="3">3 meseci</option><option value="6" selected>6 mesecev</option><option value="12">12 mesecev</option></select></label></div><div id="spTrend"></div></div>
+ <div class="card"><h3>Poraba po trgovcih</h3><div id="spStores"></div></div>
+ <div class="card"><h3>Skupine izdelkov</h3><div id="spGroups"></div></div>
+ <div class="card"><h3>Izdelki po znesku</h3><div id="spProducts"></div></div>
+ <div class="card"><h3>Izdelki po količini</h3><label>Merilo <select id="spUnit"><option value="kos">Kupljeni kosi</option><option value="kg">Tehtani izdelki (kg)</option></select></label><div id="spQuantities"></div></div>
+ <details class="card"><summary>Računi v tem mesecu</summary><div id="spReceipts"></div></details>
+ <p class="muted">Analitika je zasebna in shranjena na tej napravi. Starejši uvozi so hranili cene izdelkov. Za vključitev v porabo znova naloži sliko računa.</p>
+ </section>
 <section id="listView" aria-labelledby="listHeading" hidden>
  <div class="list-page-heading"><h2 id="listHeading" tabindex="-1">Moj nakupovalni listek</h2><a href="#seznami">← Seznami</a></div>
  <div class="card shopping-list">
@@ -181,6 +194,9 @@ input::placeholder{color:#a4b0a6}
 <fieldset id="receiptReview" hidden><legend>Preglej postavke</legend>
 <label>Datum nakupa <input id="receiptDate" type="date" required></label>
 <p>Popravi nazive, pakiranja in cene za eno pakiranje. Odkljukaj napačne ali znižane postavke.</p>
+<label><input id="spInclude" type="checkbox" checked> Vključi račun v mojo analitiko</label>
+<label>Skupaj za plačilo (€) <input id="spPaid" inputmode="decimal" placeholder="Končni znesek na računu"></label>
+<p class="muted">Če končnega zneska ni, analitika sešteje pregledane zneske postavk. Popuste na celoten račun zajame končni znesek.</p>
 <div id="receiptRows"></div>
 <button type="button" class="light" id="receiptAdd">Dodaj postavko</button>
 <button type="submit" class="primary">Shrani izbrane postavke</button><p class="muted">Ob prijavi se potrjeni izdelki, pakiranja, cene, trgovec in datum nakupa shranijo tudi v skupni cenik trgovca v zasebni bazi.</p>
@@ -252,4 +268,4 @@ input::placeholder{color:#a4b0a6}
  <div class="picker-controls"><label>Razvrsti <select id="offerSort"><option value="promotion">Najprej akcije</option><option value="unit">Cena na enoto</option><option value="price">Cena pakiranja</option></select></label><button id="offerReset" type="button" class="light">Samodejna izbira</button></div></div>
  <div id="offerGroups"></div>
 </dialog>
-</main><script src="./vendor/supabase/supabase.js"></script><script src="./leaflet-kw49.js"></script><script src="./supabase/functions/search-prices/product-aliases.js?v=3"></script><script src="./app.js?v=0.33"></script><script src="./wallet.js"></script><script type="module" src="./shared-lists.js?v=0.33"></script><script type="module" src="./price-notebook.js?v=0.33"></script></body></html>
+</main><script src="./vendor/supabase/supabase.js"></script><script src="./leaflet-kw49.js"></script><script src="./supabase/functions/search-prices/product-aliases.js?v=3"></script><script src="./spending.js"></script><script src="./app.js?v=0.34"></script><script src="./wallet.js"></script><script type="module" src="./shared-lists.js?v=0.33"></script><script type="module" src="./price-notebook.js?v=0.33"></script></body></html>

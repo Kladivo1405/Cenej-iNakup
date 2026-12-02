@@ -792,9 +792,9 @@ function renderStoreNavigation(results){
  }
 }
 function showView(focus=false){
- const view={'#cene':'prices','#listek':'list','#kartice':'cards'}[location.hash]||'overview';
+ const view={'#cene':'prices','#listek':'list','#kartice':'cards','#analitika':'analytics'}[location.hash]||'overview';
  if(view!=='prices'&&offerDialog.open)offerDialog.close();
- for(const panel of ['overview','list','prices','cards']){
+ for(const panel of ['overview','list','prices','cards','analytics']){
    $(panel+'View').hidden=panel!==view;
    const tab=$(panel+'Tab');
    if(panel===view)tab.setAttribute('aria-current','page');
@@ -802,6 +802,7 @@ function showView(focus=false){
  }
  window.dispatchEvent(new Event('wallet-view'));
  $('overviewTools').hidden=view!=='overview';
+ if(view==='analytics')spending.render();
  if(view==='list')schedulePreview();
  if(view==='prices'){
    void loadManualPrices();
@@ -1301,16 +1302,23 @@ function parseSparReceiptLine(line){
 function parseReceipt(text,store){
  const found=text.match(/\b(\d{1,2})[./]\s*(\d{1,2})[./]\s*(20\d{2})\b/);
  const date=found?[found[3],found[2].padStart(2,'0'),found[1].padStart(2,'0')].join('-'):'';
+ const paidMatch=text.match(/^\s*(?:za plačilo|za placilo|skupaj(?: za plačilo)?)\s*[:€]?\s*(\d+[,.]\d{2})(?:\s*(?:€|eur))?\s*$/im);
+ const paidTotal=paidMatch?Number(paidMatch[1].replace(',','.')):null;
  const rows=[];
  for(const raw of text.split(/\r?\n/)){
    const line=raw.trim(),key=normalize(line);
    if(/^(za placilo|skupaj|placilo|kartica|gotovina|potrdilo za kupca)\b/.test(key))break;
+   if(/(?:na|za) (?:celoten )?(?:racun|nakup)|popust skupaj/.test(key))continue;
    if(/\b(popust|kupon|vzemi \d+ ali vec)\b/.test(key)){
-     if(rows.length)rows.at(-1).use=false;
+     if(rows.length){
+       const previous=rows.at(-1);previous.use=false;
+       const discount=line.match(/[-−]\s*(\d+[,.]\d{2})/);
+       previous.linePaid=discount&&previous.linePaid!=null?Math.max(0,Math.round((previous.linePaid-Number(discount[1].replace(',','.')))*100)/100):null;
+     }
      continue;
    }
    const weighed=line.match(/^\d+[,.]\d+\s*kg\s*[x×]\s*(\d+[,.]\d{2})/i);
-   if(weighed&&rows.length){Object.assign(rows.at(-1),{unit:'1 kg',price:weighed[1],use:false});continue}
+   if(weighed&&rows.length){Object.assign(rows.at(-1),{unit:'1 kg',receiptByWeight:true,purchased:Number(line.trim().split(/\s*kg/i)[0].replace(',','.')),price:weighed[1],use:false});continue}
    if(store==='Spar'){
      const row=parseSparReceiptLine(line);
      if(row)rows.push(row);
@@ -1318,9 +1326,9 @@ function parseReceipt(text,store){
    }
    const match=line.match(/^(.+?)\s+(?:(\d+)\s*[x×]\s*)?(?:(\d+[,.]\d{2})\s+)?(\d+[,.]\d{2})(?:\s+[A-F])?$/i);
    if(!match||(!match[2]&&!/\s[A-F]$/i.test(line))||!/[a-z]/.test(normalize(match[1])))continue;
-   rows.push({name:match[1],price:match[3]||(Number(match[4].replace(',','.'))/Number(match[2]||1)).toFixed(2),use:true});
+   rows.push({name:match[1],purchased:Number(match[2]||1),linePaid:Number(match[4].replace(',','.')),price:match[3]||(Number(match[4].replace(',','.'))/Number(match[2]||1)).toFixed(2),use:true});
  }
- return {date,rows};
+ return {date,rows,paidTotal};
 }
 function reconcileSparReceipts(first,second){
  if(first.date&&second.date&&first.date!==second.date)return first;
@@ -1337,7 +1345,7 @@ function reconcileSparReceipts(first,second){
    }
    return row;
  });
- return {date:first.date||second.date,rows};
+ return {date:first.date||second.date,rows,paidTotal:first.paidTotal??second.paidTotal};
 }
 async function prepareReceiptImage(file,enhance=true){
  const image=await createImageBitmap(file);
@@ -1407,6 +1415,7 @@ function initReceiptImport(){
  const mode=$('receiptMode'),saveStatus=$('receiptSaveStatus');
  const store=$('receiptStore'),image=$('receiptImage'),review=$('receiptReview'),status=$('receiptStatus'),date=$('receiptDate'),rows=$('receiptRows');
  for(const name of STORES)store.add(new Option(name,name));
+ let receiptId='',owner='';
  function addRow(data={}){
    const row=document.createElement('div');
    row.className='line';
@@ -1424,6 +1433,7 @@ function initReceiptImport(){
      detail.textContent=data.receiptDetail;
      row.append(detail);
    }
+   spending.reviewRow(row,data);
    rows.append(row);
  }
  $('receiptAdd').onclick=()=>addRow();
@@ -1436,9 +1446,12 @@ function initReceiptImport(){
    rows.replaceChildren();
    saveStatus.textContent='';
    date.value='';
+   receiptId='';owner=spending.scope();$('spPaid').value='';$('spInclude').checked=true;
    mode.disabled=store.disabled=image.disabled=true;
    status.textContent=mode.value==='ai'?'Berem račun z AI …':'Berem račun v brskalniku …';
    try{
+     const hash=await crypto.subtle.digest('SHA-256',await file.arrayBuffer());
+     receiptId=Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,'0')).join('');
      let result, locally=mode.value==='local', fallback='';
      if(!locally){
        try{result=await recognizeReceiptWithAI(file,store.value)}
@@ -1449,6 +1462,8 @@ function initReceiptImport(){
        }
      }
      if(locally)result=await recognizeReceipt(file,store.value);
+     if(owner!==spending.scope())return;
+     $('spPaid').value=result.paidTotal??'';
      date.value=result.date;
      result.rows.forEach(addRow);
      status.textContent=fallback+(result.rows.length?(locally?'Lokalni odčitek. ':'Odčitek AI. ')+'Preveri postavke.':'Postavk nisem našel. Vneseš jih lahko ročno.');
@@ -1500,7 +1515,14 @@ function initReceiptImport(){
      }
      accepted.push({row,entry:{store:store.value,name,unit:unit||(amount(name)?name:''),price,date:date.value}});
    }
-   if(!accepted.length&&!invalidCount){
+   let analysed=false;
+   if($('spInclude').checked){
+     if(invalidCount){saveStatus.textContent='Pred shranjevanjem popravi označene postavke.';firstError.focus();return;}
+     if(!receiptId||owner!==spending.scope()){saveStatus.textContent='Znova izberi sliko v trenutnem profilu.';return;}
+     try{spending.save(receiptId,store.value,date.value,rows,$('spPaid').value);analysed=true;}
+     catch(error){saveStatus.textContent=error.message;return;}
+   }
+   if(!accepted.length&&!invalidCount&&!analysed){
      saveStatus.textContent='Označi vsaj eno postavko.';
      return;
    }
@@ -1529,7 +1551,7 @@ function initReceiptImport(){
      rows.replaceChildren();
      date.value='';
      review.hidden=true;
-     status.textContent=receiptMessage;
+     status.textContent=[receiptMessage,analysed?'Račun je shranjen v analitiki.':''].filter(Boolean).join(' ');
      status.focus();
    }
    if(accepted.length)render();
