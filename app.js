@@ -43,7 +43,7 @@ const normalize=s=>String(s||'').toLowerCase().normalize('NFD').replace(/[\u0300
 function productSearchKey(text){return listkAliases.canonical(normalize(text));}
 function manualSearchNames(name){
  const names=[name,receiptName(name)];
- return [...new Set(names.flatMap(text=>[text,...listkAliases.spellings(productSearchKey(text))]))];
+ return [...new Set(names.flatMap(listkAliases.receiptSpellings))];
 }
 
 function nameOf(o){return String(o.name||o.product_name||'')}
@@ -96,8 +96,8 @@ function alternativesFor(item,store){
  return (alternatives[item.id]||[]).filter(o=>storeOf(o)===store&&numericPrice(o)!==null);
 }
 function archiveRows(item,store){
- const names=[productSearchKey(item.name),productSearchKey(receiptName(item.name))];
- return [...publicPrices.filter(row=>names.includes(productSearchKey(row.name))&&isComparable(item,row)),...(retailerArchive.get(item.name)||[])].filter(row=>storeOf(row)===store);
+ const names=[listkAliases.receiptKey(item.name),listkAliases.receiptKey(receiptName(item.name))];
+ return [...publicPrices.filter(row=>names.includes(listkAliases.receiptKey(row.name))&&isComparable(item,row)),...(retailerArchive.get(item.name)||[])].filter(row=>storeOf(row)===store);
 }
 const leafletMatches = new Map();
 function printedOffers(item,store){
@@ -1230,7 +1230,7 @@ function receiptName(text){
 function importedPrice(item,store){
  const requested=amount(item.name);
  const row=receiptHistory.find(row=>{
-   if(row.store!==store||productSearchKey(receiptName(row.name))!==productSearchKey(receiptName(item.name)))return false;
+   if(row.store!==store||listkAliases.receiptKey(receiptName(row.name))!==listkAliases.receiptKey(receiptName(item.name)))return false;
    if(!requested)return true;
    const size=amount(row.unit);
    return size&&size.kind===requested.kind&&size.count===requested.count&&Math.abs(size.v-requested.v)<0.000001;

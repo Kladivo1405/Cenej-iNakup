@@ -30,5 +30,16 @@ globalThis.listkAliases = (() => {
     if (index < 0) return [text];
     return variants.get(words[index]).map(name => [...words.slice(0,index),name,...words.slice(index+1)].join(' '));
   }
-  return {canonical, spellings, has: word => variants.has(word)};
+  function receiptKey(text) {
+    return canonical(fold(text).replace(/[^a-z0-9]+/g,' ').trim())
+      .replace(/\b(?:paradi|paradiznikov|paradiznikov[aio]) ketchup\b/g,'ketchup');
+  }
+  function receiptSpellings(text) {
+    const key=receiptKey(text);
+    const names=spellings(key);
+    if (!/\bketchup\b/.test(key)) return [text,...names];
+    return [text,...names,...names.flatMap(name=>
+      ['paradi.','paradižnikov'].map(prefix=>name.replace(/\b(kečap|ketchup)\b/i,prefix+' $1')))];
+  }
+  return {canonical, spellings, receiptKey, receiptSpellings, has: word => variants.has(word)};
 })();
