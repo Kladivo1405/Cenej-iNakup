@@ -159,6 +159,7 @@ function packageQuantity(name:string,weight="",description=""){
 }
 const measuredPackage=/\b(?:(?:\d+\s*[x×]\s*)?\d+(?:[.,]\d+)?\s*(?:kg|g|ml|cl|dl|l|kos(?:ov|i|a)?|kom|list(?:ov|i|a)?|rol(?:ic[ae]?|e|a)?|zvitk(?:ov|i|a)))\b/gi;
 const aliases=(globalThis as typeof globalThis & {listkAliases:{
+ receiptKey:(text:string)=>string; receiptSpellings:(text:string)=>string[];
  canonical:(text:string)=>string; spellings:(text:string)=>string[]; has:(word:string)=>boolean;
 }}).listkAliases;
 const productSpellings=aliases.spellings;
@@ -1899,6 +1900,28 @@ type NotebookPrice={retailer_id?:string;image_url?:string;product_name:string;br
  price_kind:string;price_status:string;valid_from:string|null;valid_until:string|null;
  recorded_at:string;source_url:string|null};
 
+type SharedPrice={retailer_id:string;product_name:string;packaging:string;price_eur:number;observed_on:string};
+async function sharedPriceRows(queries:string[]):Promise<SharedPrice[]>{
+ const names=[...new Set(queries.flatMap(q=>[q,...aliases.receiptSpellings(withoutPackaging(q))]))];
+ const rows:SharedPrice[]=[];
+ for(let i=0;i<names.length;i+=100){
+   const response=await searchInboxRpc("list_manual_prices",{names:names.slice(i,i+100)});
+   rows.push(...await response.json());
+ }
+ return rows.sort((a,b)=>b.observed_on.localeCompare(a.observed_on));
+}
+function sharedOffers(query:string,rows:SharedPrice[]){
+ const key=aliases.receiptKey(withoutPackaging(query)),requested=parseQuantity(query);
+ return rows.flatMap(row=>{
+   if(aliases.receiptKey(withoutPackaging(row.product_name))!==key)return [];
+   if(requested&&!sameQuantity(requested,packageQuantity(row.product_name,row.packaging)))return [];
+   const store=Object.keys(notebookRetailers).find(name=>notebookRetailers[name]===row.retailer_id);
+   if(!store||!(Number(row.price_eur)>0))return [];
+   return [{store,name:row.product_name,unit:row.packaging,price:Number(row.price_eur),
+     checked_at:row.observed_on,lastKnown:true,lastKnownForBasket:true,price_status:"unverified",eligible_for_basket:false}];
+ });
+}
+
 async function archiveResponse(input:unknown,allStores:boolean){
  if(!Array.isArray(input)||input.length>20||input.some(query=>typeof query!=="string"||query.length<2||query.length>100)){
   return new Response(JSON.stringify({error:"Neveljavni iskalni nizi."}),{status:400,headers:jsonHeaders});
@@ -1941,6 +1964,7 @@ async function archiveResponse(input:unknown,allStores:boolean){
    ...(rule?{substitution_reason:rule.reason}:{})}];
  }
  const approved=await approvedTerms(input as string[]);
+ const shared=allStores?sharedPriceRows((input as string[]).map(q=>approved.get(q)??q)).catch(()=>[] as SharedPrice[]):Promise.resolve([] as SharedPrice[]);
  const results=await Promise.all([...new Set(input as string[])].map(async query=>{
   const q=rollQuery(approved.get(query)??query).replace(/\bpračni(?=\s+praš)/gi,"pralni");
   const terms=discoveryTerms(q);
@@ -1956,7 +1980,7 @@ async function archiveResponse(input:unknown,allStores:boolean){
    const id=offer.url+"|"+offer.name+"|"+offer.unit;
    if(!offers.has(id))offers.set(id,offer);
   }
-  return {query,offers:allStores?[...offers.values()]:[...offers.values()].slice(0,16)};
+  return {query,offers:allStores?[...sharedOffers(q,await shared),...offers.values()]:[...offers.values()].slice(0,16)};
  }));
  return new Response(JSON.stringify({results}),{headers:{...jsonHeaders,"Cache-Control":"no-store"}});
 }
