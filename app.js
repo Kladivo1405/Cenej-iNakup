@@ -997,7 +997,7 @@ $('newListForm').onsubmit=async event=>{
    if(button.disabled)return;
    button.disabled=true;
    try{
-     const {createWithMember}=await import('./shared-lists.js?v=0.35');
+     const {createWithMember}=await import('./shared-lists.js?v=0.36');
      await createWithMember(name,email);
      form.reset();$('shareNewList').open=false;$('createList').open=false;
    }catch(error){$('newListStatus').textContent=error.message;}
@@ -1220,7 +1220,7 @@ async function loadManualPrices(){
  if(manualRequest?.signature===signature && Date.now()<manualRequest.expires)return;
  const request={signature,expires:Infinity};manualRequest=request;
  try{
-   const db=await (await import('./shared-lists.js?v=0.35')).connect();
+   const db=await (await import('./shared-lists.js?v=0.36')).connect();
    const prices=[];
    for(let i=0;i<names.length;i+=100){
      const {data,error}=await db.rpc('list_manual_prices',{names:names.slice(i,i+100)});
@@ -1435,7 +1435,7 @@ async function recognizeReceipt(file,store){
  finally{await worker.terminate()}
 }
 async function recognizeReceiptWithAI(file,store){
- const {connect}=await import('./shared-lists.js?v=0.35');
+ const {connect}=await import('./shared-lists.js?v=0.36');
  const client=await connect();
  const {data:{session},error}=await client.auth.getSession();
  if(error||!session)throw new Error('Za branje z AI se prijavi v razdelku Moj račun.');
@@ -1497,7 +1497,7 @@ function initReceiptImport(){
    rows.replaceChildren();
    saveStatus.textContent='';
    date.value='';
-   receiptId='';owner=spending.scope();$('spPaid').value='';$('spInclude').checked=true;
+   receiptId='';owner=spending.scope();$('spTarget').value='';$('spTarget').disabled=false;$('spRef').value='';$('spRefBox').hidden=true;$('spPaid').value='';$('spInclude').checked=true;
    mode.disabled=store.disabled=image.disabled=true;
    status.textContent=mode.value==='ai'?'Berem račun z AI …':'Berem račun v brskalniku …';
    try{
@@ -1566,12 +1566,19 @@ function initReceiptImport(){
      }
      accepted.push({row,entry:{store:store.value,name,unit:unit||(amount(name)?name:''),price,date:date.value}});
    }
-   let analysed=false;
+   let analysed=false,analysisMessage='';
    if($('spInclude').checked){
      if(invalidCount){saveStatus.textContent='Pred shranjevanjem popravi označene postavke.';firstError.focus();return;}
      if(!receiptId||owner!==spending.scope()){saveStatus.textContent='Znova izberi sliko v trenutnem profilu.';return;}
-     try{spending.save(receiptId,store.value,date.value,rows,$('spPaid').value);analysed=true;}
+     const button=$('receiptForm').querySelector('button[type=submit]');
+     button.disabled=true;
+     try{
+       analysisMessage=await spending.save(receiptId,store.value,date.value,rows,$('spPaid').value);
+       if(owner!==spending.scope())return;
+       analysed=true;
+     }
      catch(error){saveStatus.textContent=error.message;return;}
+     finally{button.disabled=false;}
    }
    if(!accepted.length&&!invalidCount&&!analysed){
      saveStatus.textContent='Označi vsaj eno postavko.';
@@ -1585,7 +1592,7 @@ function initReceiptImport(){
      const save=$('receiptForm').querySelector('button[type=submit]');
      save.disabled=true;
      try{
-       const {syncPrices}=await import('./price-notebook.js?v=0.35');
+       const {syncPrices}=await import('./price-notebook.js?v=0.36');
        if(await syncPrices(entries)){
          receiptMessage='Shranjeno v skupni cenik trgovca: '+entries.length+'.';
          manualRequest=null;void loadManualPrices();
@@ -1602,7 +1609,7 @@ function initReceiptImport(){
      rows.replaceChildren();
      date.value='';
      review.hidden=true;
-     status.textContent=[receiptMessage,analysed?'Račun je shranjen v analitiki.':''].filter(Boolean).join(' ');
+     status.textContent=[receiptMessage,analysisMessage].filter(Boolean).join(' ');
      status.focus();
    }
    if(accepted.length)render();
@@ -1738,7 +1745,7 @@ function initProfiles(){
    const submit=event.currentTarget.querySelector('button');
    submit.disabled=true;
    try{
-     const {syncPrices,submitProposal}=await import('./price-notebook.js?v=0.35');
+     const {syncPrices,submitProposal}=await import('./price-notebook.js?v=0.36');
      if(priceAdmin){
        savePrices([row],false);
        if(!await syncPrices([row]))throw Error('Za objavo se prijavi.');

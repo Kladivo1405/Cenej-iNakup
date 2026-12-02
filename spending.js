@@ -32,7 +32,19 @@ const spending=(()=>{
     if(data.name&&paid.value==='')controls.open=true;
     row.append(controls);
   }
-  function save(id,store,date,rows,totalText){
+  const db=async()=>(await import('./shared-lists.js?v=0.36')).connect();
+  let generation=0;
+  function setLists(lists){
+    for(const [id,label] of [['spView','Moja poraba'],['spTarget','Samo moja poraba']]){
+      const select=$(id),before=select.value;
+      select.replaceChildren(new Option(label,''));
+      lists.forEach(list=>select.add(new Option(list.name,list.id)));
+      if(lists.some(list=>list.id===before))select.value=before;
+      if(id==='spView'&&before!==select.value&&!$('analyticsView').hidden)render();
+    }
+    $('spRefBox').hidden=!$('spTarget').value;
+  }
+  async function save(id,store,date,rows,totalText){
     const lines=[];
     for(const row of rows.children){
       if(!row.querySelector('.sp-use').checked)continue;
@@ -48,9 +60,26 @@ const spending=(()=>{
     if(hasTotal&&(!Number.isFinite(total)||total<0))throw Error('Preveri končni znesek računa.');
     if(!hasTotal&&!lines.length)throw Error('Za analitiko vnesi končni znesek ali izberi vsaj eno postavko.');
     const cents=hasTotal?Math.round(total*100):lines.reduce((sum,line)=>sum+line.cents,0);
-    try{localStorage.setItem(prefix()+id,JSON.stringify({store,date,cents,hasTotal,lines}));}
+    const target=$('spTarget').value, currentScope=scope(), key=prefix()+id;
+    let message='Račun je shranjen v osebni analitiki.';
+    if(target){
+      const params={target,digest:id,shop:store,purchased:date,paid:cents,total_known:hasTotal,items:lines,receipt_no:$('spRef').value.trim()};
+      const client=await db();
+      if(currentScope!==scope())throw Error('Profil se je spremenil. Znova izberi račun.');
+      const submit=async allow=>{
+        const {data,error}=await client.rpc('share_spending_receipt',{...params,allow_similar:allow});
+        if(error)throw Error('Shranjevanje v skupni listek ni uspelo. '+error.message);
+        return data;
+      };
+      let result=await submit(false);
+      if(result==='similar'&&currentScope===scope()&&confirm('V skupni porabi je že račun z enakim datumom, trgovcem, zneskom in postavkami. Potrdi samo, če gre za drug nakup.'))result=await submit(true);
+      message=result==='added'?'Račun je dodan v osebno in skupno porabo.':result==='existing'?'Ta račun je že v skupni porabi. Upoštevan je enkrat.':'Podoben račun je že v skupni porabi. Dodaten nakup ni bil prištet.';
+    }
+    if(currentScope!==scope())throw Error('Profil se je spremenil.');
+    try{localStorage.setItem(key,JSON.stringify({store,date,cents,hasTotal,lines}));}
     catch{throw Error('Za shranjevanje analitike na napravi ni dovolj prostora.');}
     $('spMonth').value=date.slice(0,7);
+    return message;
   }
   const monthLabel=m=>new Intl.DateTimeFormat('sl-SI',{month:'short',year:'numeric'}).format(new Date(m+'-15T12:00:00'));
   function aggregate(rows,key,value){
@@ -70,15 +99,38 @@ const spending=(()=>{
       line.append(name,amount,track);root.append(line);
     }
   }
-  function render(){
-    const records=[],key=prefix();
+  async function render(){
+    const revision=++generation,target=$('spView').value,records=[],key=prefix();
+    $('spLoad').textContent='';
+    if(target){
+      const context=scope()+target;
+      if(lastScope!==context)display([],target);
+      $('spLoad').textContent='Nalagam skupno porabo …';
+      try{
+        const client=await db();
+        for(let offset=0;;offset+=250){
+          const {data,error}=await client.from('shared_spending_receipts').select('date,store,cents,has_total,lines').eq('list_id',target)
+            .order('date').order('image_hash').range(offset,offset+249);
+          if(revision!==generation)return;
+          if(error)throw error;
+          records.push(...data.map(row=>({...row,hasTotal:row.has_total})));
+          if(data.length<250)break;
+        }
+      }catch{if(revision===generation){display([],target);$('spLoad').textContent='Skupne porabe ni bilo mogoče naložiti.';}return;}
+      $('spLoad').textContent='';
+    }else{
+
     for(let i=0;i<localStorage.length;i++){
       const k=localStorage.key(i);if(k?.startsWith(key)){const row=read(k,null);if(row)records.push({...row,key:k});}
     }
+    }
+    display(records,target);
+  }
+  function display(records,target){
     records.sort((a,b)=>b.date.localeCompare(a.date));
     const input=$('spMonth');
-    if(!input.value||lastScope!==scope())input.value=records[0]?.date.slice(0,7)||couponDay.format(new Date()).slice(0,7);
-    lastScope=scope();
+    if(!input.value||lastScope!==scope()+target)input.value=records[0]?.date.slice(0,7)||couponDay.format(new Date()).slice(0,7);
+    if(!target||records.length)lastScope=scope()+target;
     const month=input.value, receipts=records.filter(r=>r.date.startsWith(month)),lines=receipts.flatMap(r=>r.lines);
     const eur=cents=>money(cents/100),total=receipts.reduce((s,r)=>s+r.cents,0);
     $('spTotal').textContent=receipts.length?eur(total):'—';
@@ -110,10 +162,15 @@ const spending=(()=>{
       row.className='row line';label.textContent=new Date(receipt.date+'T12:00:00').toLocaleDateString('sl-SI')+' · '+receipt.store+' · '+eur(receipt.cents);
       remove.type='button';remove.className='light';remove.textContent='Odstrani';
       remove.onclick=()=>{if(confirm('Odstrani ta račun iz osebne analitike?')){localStorage.removeItem(receipt.key);render();}};
-      row.append(label,remove);list.append(row);
+      row.append(label);if(!target)row.append(remove);list.append(row);
     }
   }
-  for(const id of ['spMonth','spPeriod','spUnit'])document.getElementById(id).addEventListener('change',render);
-  window.addEventListener('wallet-account',event=>{account=event.detail;if(!document.getElementById('analyticsView').hidden)render();});
-  return {render,scope,save,reviewRow};
+  for(const id of ['spMonth','spPeriod','spUnit','spView'])document.getElementById(id).addEventListener('change',render);
+  window.addEventListener('wallet-account',event=>{++generation;account=event.detail;setLists([]);if(!document.getElementById('analyticsView').hidden)render();});
+  document.getElementById('spTarget').onchange=()=>{$('spRefBox').hidden=!$('spTarget').value;};
+  document.getElementById('spInclude').onchange=()=>{$('spTarget').disabled=!$('spInclude').checked;$('spRefBox').hidden=$('spTarget').disabled||!$('spTarget').value;};
+  function refreshShared(){if(!document.hidden&&!$('analyticsView').hidden&&$('spView').value)render();}
+  window.addEventListener('focus',refreshShared);
+  window.setInterval(refreshShared,60000);
+  return {render,scope,save,reviewRow,setLists};
 })();

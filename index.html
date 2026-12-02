@@ -157,7 +157,7 @@ input::placeholder{color:#a4b0a6}
 </section>
 <section id="analyticsView" hidden aria-labelledby="analyticsHeading">
  <div class="list-page-heading"><h2 id="analyticsHeading" tabindex="-1">Analitika porabe</h2><a href="#seznami">← Seznami</a></div>
- <div class="card"><label>Mesec <input type="month" id="spMonth"></label>
+ <div class="card"><label>Prikaz porabe <select id="spView"><option value="">Moja poraba</option></select></label><p id="spLoad" role="status"></p><label>Mesec <input type="month" id="spMonth"></label>
  <h3>Poraba</h3><strong id="spTotal" class="sp-total"></strong><p id="spCoverage"></p></div>
  <div class="card"><div class="row"><h3>Poraba po mesecih</h3><label>Obdobje <select id="spPeriod"><option value="3">3 meseci</option><option value="6" selected>6 mesecev</option><option value="12">12 mesecev</option></select></label></div><div id="spTrend"></div></div>
  <div class="card"><h3>Poraba po trgovcih</h3><div id="spStores"></div></div>
@@ -165,7 +165,7 @@ input::placeholder{color:#a4b0a6}
  <div class="card"><h3>Izdelki po znesku</h3><div id="spProducts"></div></div>
  <div class="card"><h3>Izdelki po količini</h3><label>Merilo <select id="spUnit"><option value="kos">Kupljeni kosi</option><option value="kg">Tehtani izdelki (kg)</option></select></label><div id="spQuantities"></div></div>
  <details class="card"><summary>Računi v tem mesecu</summary><div id="spReceipts"></div></details>
- <p class="muted">Analitika je zasebna in shranjena na tej napravi. Starejši uvozi so hranili cene izdelkov. Za vključitev v porabo znova naloži sliko računa.</p>
+ <p class="muted">Osebna poraba je shranjena na tej napravi. Skupni pregled vključuje račune, ki jih člani ob uvozu dodajo istemu listku. Starejši uvozi so hranili cene izdelkov. Za vključitev v porabo znova naloži sliko računa.</p>
  </section>
 <section id="listView" aria-labelledby="listHeading" hidden>
  <div class="list-page-heading"><h2 id="listHeading" tabindex="-1">Moj nakupovalni listek</h2><a href="#seznami">← Seznami</a></div>
@@ -195,6 +195,8 @@ input::placeholder{color:#a4b0a6}
 <label>Datum nakupa <input id="receiptDate" type="date" required></label>
 <p>Popravi nazive, pakiranja in cene za eno pakiranje. Odkljukaj napačne ali znižane postavke.</p>
 <label><input id="spInclude" type="checkbox" checked> Vključi račun v mojo analitiko</label>
+<label>Dodaj tudi v skupno porabo <select id="spTarget"><option value="">Samo moja poraba</option></select></label>
+<label id="spRefBox" hidden>Številka računa (neobvezno) <input id="spRef" maxlength="150" placeholder="Številka s trgovčevega računa"></label>
 <label>Skupaj za plačilo (€) <input id="spPaid" inputmode="decimal" placeholder="Končni znesek na računu"></label>
 <p class="muted">Če končnega zneska ni, analitika sešteje pregledane zneske postavk. Popuste na celoten račun zajame končni znesek.</p>
 <div id="receiptRows"></div>
@@ -268,4 +270,4 @@ input::placeholder{color:#a4b0a6}
  <div class="picker-controls"><label>Razvrsti <select id="offerSort"><option value="promotion">Najprej akcije</option><option value="unit">Cena na enoto</option><option value="price">Cena pakiranja</option></select></label><button id="offerReset" type="button" class="light">Samodejna izbira</button></div></div>
  <p id="offerError" role="status"></p><div id="offerGroups"></div>
 </dialog>
-</main><script src="./vendor/supabase/supabase.js"></script><script src="./leaflet-kw49.js"></script><script src="./supabase/functions/search-prices/product-aliases.js?v=3"></script><script src="./spending.js"></script><script src="./app.js?v=0.35"></script><script src="./wallet.js"></script><script type="module" src="./shared-lists.js?v=0.35"></script><script type="module" src="./price-notebook.js?v=0.35"></script></body></html>
+</main><script src="./vendor/supabase/supabase.js"></script><script src="./leaflet-kw49.js"></script><script src="./supabase/functions/search-prices/product-aliases.js?v=3"></script><script src="./spending.js?v=2"></script><script src="./app.js?v=0.36"></script><script src="./wallet.js"></script><script type="module" src="./shared-lists.js?v=0.36"></script><script type="module" src="./price-notebook.js?v=0.36"></script></body></html>
