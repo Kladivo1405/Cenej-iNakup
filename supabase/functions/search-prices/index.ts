@@ -157,8 +157,14 @@ function packageQuantity(name:string,weight="",description=""){
  return parseQuantity(name)??parseQuantity(weight)??(productType(name)==="milk"?null:parseQuantity(description));
 }
 const measuredPackage=/\b(?:(?:\d+\s*[x×]\s*)?\d+(?:[.,]\d+)?\s*(?:kg|g|ml|cl|dl|l|kos(?:ov|i|a)?|kom|list(?:ov|i|a)?|rol(?:ic[ae]?|e|a)?|zvitk(?:ov|i|a)))\b/gi;
+// Keep retailer spellings for network lookups, and one token for comparing names.
+function ketchupSpellings(term:string){
+ return /\b(?:ke[čc]ap|ketchup)\b/i.test(term)
+   ?["kečap","ketchup"].map(word=>term.replace(/\b(?:ke[čc]ap|ketchup)\b/gi,word)):[term];
+}
+function matchingText(text:string){return norm(text).replace(/\bkecap\b/g,"ketchup");}
 function searchWords(q:string){
- return norm(q.replace(measuredPackage," "))
+ return matchingText(q.replace(measuredPackage," "))
    .split(" ").filter(word=>word.length>=3&&/^[a-z]/.test(word)&&!["pak","kos","kom"].includes(word));
 }
 function diaperProduct(text:string){
@@ -265,7 +271,7 @@ function queryMatches(q:string,name:string,description="",weight="",brand=""):bo
    };
    const meaningful=(greek?greekYogurtTerms(terms):searchWords(terms))
      .filter(word=>!categoryWords[qt??""]?.test(word));
-   const words=new Set(norm(name+" "+brand).split(" "));
+   const words=new Set(matchingText(name+" "+brand).split(" "));
    if((!qt&&!greek&&!meaningful.length)||!meaningful.every(word=>words.has(word)))return false;
  }
  return true;
@@ -380,8 +386,8 @@ function tusLaundryCards(){
  return cards.catch(error=>{tusLaundryCache=null;throw error;});
 }
 
-async function tusStoreLinks(terms:string[]){
- const url=SOURCES.tus.base+"/trgovina/?"+new URLSearchParams({s:terms.join(" "),post_type:"product"});
+async function tusStoreLinks(term:string){
+ const url=SOURCES.tus.base+"/trgovina/?"+new URLSearchParams({s:term,post_type:"product"});
  const response=await fetchPublic(url);
  if(!response.ok)throw new Error("Tuševa trgovina HTTP "+response.status);
  const html=await response.text();
@@ -425,17 +431,20 @@ function tusProductPricing(html:string,price:number|null){
 async function searchTus(q:string){
  const terms=discoveryTerms(q);
  if(!terms.length)return [];
- const [store,api,category]=await Promise.allSettled([
-   tusStoreLinks(terms),tusApiLinks(q,terms[0]),productType(q)==="laundry"?tusLaundryCards():Promise.resolve([])
+ const storefront=ketchupSpellings(terms.join(" ")).map(term=>tusStoreLinks(term));
+ const catalogues=ketchupSpellings(terms[0]).map(term=>tusApiLinks(q,term));
+ const [stores,apis,category]=await Promise.all([
+   Promise.allSettled(storefront),Promise.allSettled(catalogues),
+   (productType(q)==="laundry"?tusLaundryCards():Promise.resolve([])).catch(()=>[])
  ]);
- if(store.status==="rejected"&&api.status==="rejected"&&(category.status==="rejected"||!category.value.length))throw store.reason;
- const catalog=category.status==="fulfilled"?category.value.filter(card=>queryMatches(q,card.name,"","",card.brand??"")):[];
+ if(stores.every(page=>page.status==="rejected")&&apis.every(page=>page.status==="rejected")&&!category.length)throw new Error("Tuš: viri niso dosegljivi");
+ const catalog=category.filter(card=>queryMatches(q,card.name,"","",card.brand??""));
+ const api=apis.flatMap(page=>page.status==="fulfilled"?page.value:[]);
+ const pages=stores.flatMap(page=>page.status==="fulfilled"?[page.value]:[]);
  const photos=new Map<string,string>();
- for(const row of [
-   ...(api.status==="fulfilled"?api.value:[]),...(store.status==="fulfilled"?store.value.cards:[]),...catalog
- ])if(row.image)photos.set(row.url,row.image);
- const urls=new Set(api.status==="fulfilled"?api.value.map(row=>row.url):[]);
- const fromStore=store.status==="fulfilled"?store.value.links:[];
+ for(const row of [...api,...pages.flatMap(page=>page.cards),...catalog])if(row.image)photos.set(row.url,row.image);
+ const urls=new Set(api.map(row=>row.url));
+ const fromStore=pages.flatMap(page=>page.links);
  const rankCandidate=candidateRanker(q,terms);
  const ranked=fromStore.map(url=>({url,rank:rankCandidate(new URL(url).pathname.replace(/\/$/,""))}))
    .filter(item=>item.rank>0).sort((a,b)=>b.rank-a.rank);
@@ -712,9 +721,9 @@ async function searchLidlListings(q:string,upcoming=false){
   if(!terms.length)return [];
   const alias=lidlAlias(q);
   const term=/\balpsko\b/.test(norm(q))?"alpsko mleko":alias?.label??terms.join(" ");
-  const search=lidlBase+"/q/search?q="+encodeURIComponent(term);
+  const searches=ketchupSpellings(term).map(text=>lidlBase+"/q/search?q="+encodeURIComponent(text));
   const catalogue=await lidlCatalogueUrls().catch(()=>[]);
-  const urls=[...catalogue,...categories.map(path=>lidlBase+path),...(upcoming?[]:[search])];
+  const urls=[...catalogue,...categories.map(path=>lidlBase+path),...(upcoming?[]:searches)];
   const pages=await Promise.allSettled(urls.map(async url=>lidlGridOffers(await lidlPage(url),url,q,upcoming)));
   const offers=new Map<string,LidlOffer>();
   if(!upcoming)for(const offer of lidlPrintedMatches(q))offers.set(offer.url,offer);
@@ -1125,7 +1134,7 @@ function discoveryTerms(q:string){
 function candidateRanker(q:string,terms:string[],target=parseQuantity(q)){
   const kind=productType(q);
   const hazelnut=hazelnutSpreadQuery(q),greek=greekYogurt(q);
-  const wanted=terms.map(norm);
+  const wanted=terms.map(matchingText);
   const diaper=kind==="diapers"?requestedDiaperSize(q):null;
   const diaperWords=kind==="diapers"?searchWords(q):[];
   const laundryForm=kind==="laundry"?detergentForm(q):null;
@@ -1133,7 +1142,7 @@ function candidateRanker(q:string,terms:string[],target=parseQuantity(q)){
   const requestedMilk=kind==="milk"?milkType(q,"uht"):null;
   const fat=q.match(/(\d+(?:[,.]\d+)?)\s*%/)?.[1]?.replace(/[,.]/," ");
   return (path:string)=>{
-    const slug=norm(path.split("/").pop()??"");
+    const slug=matchingText(path.split("/").pop()??"");
     const words=" "+slug+" ";
     const contains=(word:string)=>words.includes(" "+word+" ");
     if(kind==="diapers"){
@@ -1182,7 +1191,7 @@ async function searchRetailer(store:"Spar"|"Mercator",q:string,target=parseQuant
   const base=spar?"https://online.spar.si":"https://mercatoronline.si";
   const terms=discoveryTerms(q);
   if(!terms.length)return [];
-  const variants=[greekYogurt(q)?"grški":terms.join(" ")];
+  const variants=ketchupSpellings(greekYogurt(q)?"grški":terms.join(" "));
   if(spar&&productType(q)==="laundry"&&detergentForm(q)==="liquid")variants.push(["gel za pranje",...laundryTerms(q)].join(" "));
   let paths:string[];
   if(spar){
@@ -1908,7 +1917,8 @@ async function archiveResponse(input:unknown,allStores:boolean){
  }
  const results=await Promise.all([...new Set(input as string[])].map(async query=>{
   const q=rollQuery(query).replace(/\bpračni(?=\s+praš)/gi,"pralni");
-  const searches=[{term:discoveryTerms(q)[0]??"",rule:null as Substitution|null}];
+  const terms=discoveryTerms(q);
+  const searches=ketchupSpellings(terms.includes("ketchup")?"ketchup":terms[0]??"").map(term=>({term,rule:null as Substitution|null}));
   for(const rule of [hoferSubstitution(q),hoferLaundryAlternative(q),productSubstitution(q),brandSubstitution(q),packageSubstitution(q),...familyAlternatives(q)]){
    if(!rule)continue;
    if(nutellaQuery(q)&&hazelnutSpreadQuery(rule.query))searches.push({term:"nutoka",rule},{term:"namaz",rule});
