@@ -96,8 +96,8 @@ function alternativesFor(item,store){
  return (alternatives[item.id]||[]).filter(o=>storeOf(o)===store&&numericPrice(o)!==null);
 }
 function archiveRows(item,store){
- const names=[listkAliases.receiptKey(item.name),listkAliases.receiptKey(receiptName(item.name))];
- return [...publicPrices.filter(row=>names.includes(listkAliases.receiptKey(row.name))&&isComparable(item,row)),...(retailerArchive.get(item.name)||[])].filter(row=>storeOf(row)===store);
+ const names=[item.name,receiptName(item.name)];
+ return [...publicPrices.filter(row=>names.some(name=>listkAliases.receiptMatches(name,row.name))&&isComparable(item,row)),...(retailerArchive.get(item.name)||[])].filter(row=>storeOf(row)===store);
 }
 const leafletMatches = new Map();
 function printedOffers(item,store){
@@ -1267,7 +1267,7 @@ function receiptName(text){
 function importedPrice(item,store){
  const requested=amount(item.name);
  const row=receiptHistory.find(row=>{
-   if(row.store!==store||listkAliases.receiptKey(receiptName(row.name))!==listkAliases.receiptKey(receiptName(item.name)))return false;
+   if(row.store!==store||!listkAliases.receiptMatches(receiptName(item.name),receiptName(row.name)))return false;
    if(!requested)return true;
    const size=amount(row.unit);
    return size&&size.kind===requested.kind&&size.count===requested.count&&Math.abs(size.v-requested.v)<0.000001;
