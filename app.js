@@ -40,6 +40,13 @@ const persist=()=>{
  writeProfile(choicesKey,choices);
 };
 const normalize=s=>String(s||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9%,.]+/g,' ').trim();
+const productSearchKey=text=>normalize(text).replace(/\bkecap\b/g,'ketchup');
+function manualSearchNames(name){
+ const names=[name,receiptName(name)];
+ if(!/\bketchup\b/.test(productSearchKey(name)))return names;
+ return [...new Set(names.flatMap(text=>[text,...['kečap','ketchup','kecap'].map(word=>text.replace(/\b(?:ke[čc]ap|ketchup)\b/gi,word))]))];
+}
+
 function nameOf(o){return String(o.name||o.product_name||'')}
 function brandOf(o){return typeof o.brand==='string'?o.brand:(o.brand&&typeof o.brand.name==='string'?o.brand.name:'')}
 function storeOf(o){return STORES.find(s=>normalize(s)===normalize(o.store||o.retailer||''))}
@@ -90,20 +97,20 @@ function alternativesFor(item,store){
  return (alternatives[item.id]||[]).filter(o=>storeOf(o)===store&&numericPrice(o)!==null);
 }
 function archiveRows(item,store){
- const names=[normalize(item.name),receiptName(item.name)];
- return [...publicPrices.filter(row=>names.includes(normalize(row.name))&&isComparable(item,row)),...(retailerArchive.get(item.name)||[])].filter(row=>storeOf(row)===store);
+ const names=[productSearchKey(item.name),productSearchKey(receiptName(item.name))];
+ return [...publicPrices.filter(row=>names.includes(productSearchKey(row.name))&&isComparable(item,row)),...(retailerArchive.get(item.name)||[])].filter(row=>storeOf(row)===store);
 }
 const leafletMatches = new Map();
 function printedOffers(item,store){
  if(store!=='Lidl')return [];
- const query=normalize(item.name),today=couponDay.format(new Date());
+ const query=productSearchKey(item.name),today=couponDay.format(new Date());
  const key=today+'|'+query;
  if(leafletMatches.has(key))return leafletMatches.get(key);
  const terms=query.replace(/\d+(?:[,.]\d+)?\s*(?:kg|ml|kosov|kos|g|l|%)?\b/g,'').split(/[^a-z]+/).filter(word=>word.length>2);
  const result=[];
  for(const row of printedLeafletKW49){
    if(!terms.length||row.until<today)continue;
-   let title=normalize(row.name);
+   let title=productSearchKey(row.name);
    if(/kuhinjske brisacke/.test(title))title+=' papirnate brisace';
    if(/tekoci detergent/.test(title))title+=' pralni prasek';
    if(/zelenjava za juho/.test(title))title+=' jusna zelenjava';
@@ -1117,7 +1124,7 @@ async function refreshRetailerArchive(){
  render();
 }
 async function loadManualPrices(){
- const names=[...new Set(pendingItems().flatMap(item=>[item.name,receiptName(item.name)]))];
+ const names=[...new Set(pendingItems().flatMap(item=>manualSearchNames(item.name)))];
  const signature=JSON.stringify(names);
  if(manualRequest?.signature===signature && Date.now()<manualRequest.expires)return;
  const request={signature,expires:Infinity};manualRequest=request;
@@ -1222,7 +1229,7 @@ function receiptName(text){
 function importedPrice(item,store){
  const requested=amount(item.name);
  const row=receiptHistory.find(row=>{
-   if(row.store!==store||receiptName(row.name)!==receiptName(item.name))return false;
+   if(row.store!==store||productSearchKey(receiptName(row.name))!==productSearchKey(receiptName(item.name)))return false;
    if(!requested)return true;
    const size=amount(row.unit);
    return size&&size.kind===requested.kind&&size.count===requested.count&&Math.abs(size.v-requested.v)<0.000001;
@@ -1516,7 +1523,7 @@ function rememberProduct(name){
  preferences=[{name,count:(previous?.count||0)+1},...preferences.filter(product=>normalize(product.name)!==key)].slice(0,200);
  writeProfile(preferencesKey,preferences);
 }
-const commonProducts=['Mleko','Trajno mleko 3,5 % 1 l','Sveže mleko','Kruh','Kajzerica','Jajca 10 kos','Maslo 250 g','Grški jogurt 500 g','Poli narezek 150 g','Sir','Čips','Baterije AA','Planinski čaj','Hrenovke','Jabolka','Banane','Krompir','Paradižnik','Pivo','Belo vino','Riž','Testenine','Moka','Kava','Mineralna voda','Sadna kaša','Plenice'];
+const commonProducts=['Mleko','Trajno mleko 3,5 % 1 l','Sveže mleko','Kruh','Kajzerica','Jajca 10 kos','Maslo 250 g','Kečap','Grški jogurt 500 g','Poli narezek 150 g','Sir','Čips','Baterije AA','Planinski čaj','Hrenovke','Jabolka','Banane','Krompir','Paradižnik','Pivo','Belo vino','Riž','Testenine','Moka','Kava','Mineralna voda','Sadna kaša','Plenice'];
 function renderSuggestions(){
  const target=$('suggestions'),query=normalize($('newItem').value);
  const tokens=query.split(/\s+/).filter(Boolean);
@@ -1525,7 +1532,7 @@ function renderSuggestions(){
  const personal=[...preferences,...receiptHistory];
  for(const product of [...personal,...(query?commonProducts.map(name=>({name})):[])]){
    const key=normalize(product.name);
-   if(key&&key!==query&&tokens.every(token=>key.includes(token))&&!matches.has(key))matches.set(key,product);
+   if(key&&key!==query&&tokens.every(token=>key.includes(token)||productSearchKey(product.name).includes(productSearchKey(token)))&&!matches.has(key))matches.set(key,product);
  }
  const ranked=[...matches.entries()].sort(([a,x],[b,y])=>
    (y.count||0)-(x.count||0)||Number(b.startsWith(query))-Number(a.startsWith(query)));
