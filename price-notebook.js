@@ -1,4 +1,4 @@
-import {connect} from './shared-lists.js?v=0.27';
+import {connect} from './shared-lists.js?v=0.29';
 
 const retailers = new Map([['Lidl','lidl'],['Hofer','hofer'],['Spar','spar'],['Tuš','tus'],['Mercator','mercator'],['Eurospin','eurospin']]);
 const button = document.getElementById('notebookSync');
@@ -130,3 +130,36 @@ inbox.ontoggle=()=>{limit=25;void refreshInbox()};
 document.getElementById('inboxMore').onclick=()=>{limit+=25;void refreshInbox()};
 window.addEventListener('cn-notebook-account',()=>{revision++;limit=25});
 setInterval(()=>{if(!document.hidden&&!deciding)void refreshInbox()},15000);
+
+const searchInbox=document.getElementById('searchInbox');
+let searchRevision=0;
+searchInbox.ontoggle=refreshSearchInbox;
+async function refreshSearchInbox(){
+  const revision=++searchRevision;
+  if(searchInbox.hidden||!searchInbox.open)return;
+  const rows=document.getElementById('searchInboxRows'),status=document.getElementById('searchInboxStatus');
+  try{
+    const db=await connect();
+    const {data,error}=await db.rpc('product_search_inbox');
+    if(revision!==searchRevision||searchInbox.hidden)return;
+    if(error)throw error;
+    rows.replaceChildren();
+    status.textContent=data.length?'Poveži izraz z nazivom, po katerem naj Listk išče pri vseh trgovcih.':'Ni ponavljajočih se iskanj brez zadetkov.';
+    for(const entry of data){
+      const form=document.createElement('form'),label=document.createElement('label');
+      const input=document.createElement('input'),button=document.createElement('button');
+      label.textContent=entry.term+' ('+entry.misses+'×) ';
+      input.required=true;input.minLength=2;input.maxLength=100;input.placeholder='Naziv izdelka ali skupine';
+      button.textContent='Poveži';button.type='submit';label.append(input);form.append(label,button);rows.append(form);
+      form.onsubmit=async event=>{
+        event.preventDefault();button.disabled=true;
+        try{
+          const {error}=await db.rpc('link_product_term',{search_term:entry.term,product:input.value.trim()});
+          if(error)throw error;
+          form.remove();status.textContent='Povezava je shranjena.';
+        }catch{status.textContent='Povezave ni bilo mogoče shraniti. Preveri naziv in poskusi znova.'}
+        finally{button.disabled=false}
+      };
+    }
+  }catch{if(revision===searchRevision)status.textContent='Predala ni bilo mogoče naložiti.'}
+}
