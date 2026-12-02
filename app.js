@@ -243,7 +243,7 @@ function favouriteId(store,offer){
 }
 function isFavourite(store,offer){return favourites.has(favouriteId(store,offer));}
 function renderOfferPicker(item,store,line,rows){
- if(!rows.length)return;
+ if(!rows.length&&!sharedPick(item,store))return;
  const starred=rows.filter(offer=>isFavourite(store,offer));
  if(starred.length){
    const section=document.createElement('section'), heading=document.createElement('h4'),grid=document.createElement('div');
@@ -269,9 +269,10 @@ function openOfferPicker(item,store,rows,origin){
  $('offerStore').textContent=store;
  const sort=$('offerSort');
  sort.value='promotion';
- const current=selected(item,store);
  const match=offer=>!offer.substitution_reason&&isComparable(item,offer);
  const refresh=()=>{
+   if(sharedEditor)$('offerReset').hidden=!sharedPick(item,store);
+   const current=selected(item,store);
    const output=$('offerGroups');
    output.replaceChildren();
    function compare(a,b){
@@ -307,8 +308,10 @@ function openOfferPicker(item,store,rows,origin){
    }
  };
  sort.onchange=refresh;
- $('offerReset').hidden=!(choices[choiceKey(item,store)]||choices[legacyChoiceKey(item,store)]||(genericBeer(item)&&choices.beerBrand));
- $('offerReset').onclick=()=>{
+ $('offerError').textContent='';
+ $('offerReset').hidden=sharedEditor?!sharedPick(item,store):!(choices[choiceKey(item,store)]||choices[legacyChoiceKey(item,store)]||(genericBeer(item)&&choices.beerBrand));
+ $('offerReset').onclick=async()=>{
+   if(sharedEditor){await saveSharedPick(item,store,null,$('offerReset'));return;}
    delete choices[choiceKey(item,store)];
    delete choices[legacyChoiceKey(item,store)];
    if(genericBeer(item))delete choices.beerBrand;
@@ -420,16 +423,32 @@ function productCard(item,store,offer,current,refresh){
    }
    info.append(details);
  }
- const selectedNow=Boolean(current&&datedOfferId(current)===datedOfferId(offer));
+ const picked=sharedPick(item,store);
+ const selectedNow=sharedEditor?picked?.offer_key===datedOfferId(offer):Boolean(current&&datedOfferId(current)===datedOfferId(offer));
  const choose=(useLidlPlus=false)=>{
-   const active=selectedNow&&Boolean(current.lidl_plus_selected)===useLidlPlus;
+   const candidate=offerForQuantity(offer,item,useLidlPlus);
+   const active=selectedNow&&(sharedEditor?Boolean(picked.plus)===useLidlPlus&&candidate&&current&&numericPrice(candidate)===numericPrice(current):Boolean(current?.lidl_plus_selected)===useLidlPlus);
    const button=document.createElement('button');
    button.type='button';
    button.className=active?'light product-pick':'primary product-pick';
-   button.textContent=active?'Izbrano':useLidlPlus?'Izberi ceno Lidl Plus':effective?.price_status==='unverified'?'Izberi informativno':'Izberi';
+   button.textContent=active?'Izbrano':sharedEditor?(useLidlPlus?'Skupaj izberi Lidl Plus':'Izberi za skupni listek'):useLidlPlus?'Izberi ceno Lidl Plus':effective?.price_status==='unverified'?'Izberi informativno':'Izberi';
    button.disabled=active||(useLidlPlus?!offerForQuantity(offer,item,true):!effective);
    button.setAttribute('aria-label',button.textContent+': '+name);
-   button.onclick=()=>{
+   button.onclick=async()=>{
+     if(sharedEditor){
+       if(!candidate)return;
+       const promotion=offerPromotion(offer)||useLidlPlus;
+       const day=value=>typeof value==='string'?value.slice(0,10):null;
+       await saveSharedPick(item,store,{
+         name:nameOf(offer),brand:brandOf(offer)||'',unit:offer.unit||'',offer_key:datedOfferId(offer),
+         price:numericPrice(candidate),plus:useLidlPlus,regular_price:promotion?numericPrice({price:offer.regular_price}):null,
+         minimum_qty:promotion&&candidate.minimum_quantity?candidate.minimum_quantity:null,
+         starts:day(useLidlPlus?plus.from:offer.available_from||offer.price_valid_from),
+         ends:day(useLidlPlus?plus.until:offer.available_until||offer.price_valid_until),
+         checked_at:new Date().toISOString()
+       },button);
+       return;
+     }
      delete choices[legacyChoiceKey(item,store)];
      choices[choiceKey(item,store)]=(useLidlPlus?lidlPlusChoice:'')+datedOfferId(offer);
      const brand=genericBeer(item)&&beerBrand(offer);
@@ -546,15 +565,44 @@ function options(item,store){return liveMatches(item,store).map(offer=>offerForQ
 function legacyChoiceKey(item,store){return item.id+'|'+store}
 function choiceKey(item,store){return 'query|'+store+'|'+item.name.trim().toLowerCase().replace(/\s+/g,' ')}
 function exclusionKey(item,store){return 'exclude|'+(sharedEditor?.id||activeList().id)+'|'+item.id+'|'+store}
+function sharedPick(item,store){
+ return sharedEditor&&items.find(row=>row.id===item.id)?.shared_offer_choices?.find(row=>row.store===store);
+}
+async function saveSharedPick(item,store,pick,button){
+ const editor=sharedEditor;
+ button.disabled=true;
+ try{
+   await editor.change('offer',{id:item.id,store,pick});
+   if(sharedEditor===editor)finishOfferPick(item);
+ }catch{
+   if(sharedEditor===editor){
+     const note=offerDialog.open?$('offerError'):$('progress');
+     note.textContent='Skupne izbire ni bilo mogoče shraniti. Poskusi znova.';
+     button.disabled=false;
+   }
+ }
+}
+function priceFromSharedPick(pick,item){
+ const today=couponDay.format(new Date());
+ if(pick.ends&&pick.ends<today)return null;
+ const meetsMinimum=!pick.minimum_qty||item.qty>=pick.minimum_qty;
+ if(!meetsMinimum&&(pick.plus||!pick.regular_price))return null;
+ return {store:pick.store,name:pick.name,brand:pick.brand,unit:pick.unit,price:Number(meetsMinimum?pick.price:pick.regular_price),
+   sharedPick:true,lastKnown:true,checked_at:pick.checked_at,price_valid_from:pick.starts,price_valid_until:pick.ends,
+   price_status:'unverified',eligible_for_basket:false,lidl_plus_selected:pick.plus,
+   lidl_plus:pick.plus?{price:pick.price,from:pick.starts+'T00:00:00',until:pick.ends+'T23:59:59'}:null};
+}
 function selected(item,store){
  if(choices[exclusionKey(item,store)])return null;
+ const pick=sharedPick(item,store);
+ if(pick)return priceFromSharedPick(pick,item);
  const exact=options(item,store);
- const wanted=choices[choiceKey(item,store)]??choices[legacyChoiceKey(item,store)];
+ const wanted=!sharedEditor&&(choices[choiceKey(item,store)]??choices[legacyChoiceKey(item,store)]);
  const useLidlPlus=typeof wanted==='string'&&wanted.startsWith(lidlPlusChoice);
  const id=useLidlPlus?wanted.slice(lidlPlusChoice.length):wanted;
  const available=offerRows(item,store);
  const chosen=id&&available.find(o=>datedOfferId(o)===id||offerId(o)===id||legacyOfferId(o)===id||previousOfferId(o)===id);
- const preferred=genericBeer(item)&&choices.beerBrand?exact.find(o=>beerBrand(o)===choices.beerBrand):null;
+ const preferred=!sharedEditor&&genericBeer(item)&&choices.beerBrand?exact.find(o=>beerBrand(o)===choices.beerBrand):null;
  const local=includedReceiptPrice(item,store);
  const saved=archiveRows(item,store).find(o=>o.lastKnownForBasket&&isComparable(item,o));
  const explicit=(useLidlPlus?offerForQuantity(chosen,item,true):null)||offerForQuantity(chosen,item);
@@ -839,6 +887,7 @@ async function editShared(operation, args){
  }
 }
 function selectEditor(editor,rows){
+ if(offerDialog.open)offerDialog.close();
  sharedEditor=editor;
  items=rows;
  editorRevision++;
@@ -948,7 +997,7 @@ $('newListForm').onsubmit=async event=>{
    if(button.disabled)return;
    button.disabled=true;
    try{
-     const {createWithMember}=await import('./shared-lists.js?v=0.33');
+     const {createWithMember}=await import('./shared-lists.js?v=0.35');
      await createWithMember(name,email);
      form.reset();$('shareNewList').open=false;$('createList').open=false;
    }catch(error){$('newListStatus').textContent=error.message;}
@@ -1007,7 +1056,7 @@ function renderStoreProduct(item,store){
    label.textContent=item.name+' · Izpuščeno pri '+store;
    line.append(label,toggle);return line;
  }
- const receipt=offer?null:receiptPrice(item,store);
+ const receipt=offer||sharedPick(item,store)?null:receiptPrice(item,store);
  line.className='line';
  if(offer){
    const unitPrice=quantityPrice(offer);
@@ -1017,7 +1066,7 @@ function renderStoreProduct(item,store){
      :offer.price_status==='current'?'Aktualna ponudba – informativno':'⚠ Nepotrjena cena – informativno';
    line.innerHTML=`<div class="offer">
      <div style="flex:1">
-       <small>${esc(item.name)} · ${item.qty} ×</small><br>
+       <small>${offer.sharedPick?'Skupna izbira · ':''}${esc(item.name)} · ${item.qty} ×</small><br>
        <b>${offer.substitution_reason?'Nadomestek: ':''}${esc(nameOf(offer))}</b><br>
        <small>${esc([brandOf(offer),offer.lidl_variant,offer.unit].filter(Boolean).join(' · '))}</small><br>
        ${offer.substitution_reason?`<small>${esc(offer.substitution_reason)}</small><br>`:''}
@@ -1032,11 +1081,12 @@ function renderStoreProduct(item,store){
  }else{
    const searched=Object.hasOwn(offers,item.id);
    const looking=busy&&!searched;
-   const message=rows.length?'Izberi eno od ponudb':looking?'Iskanje še poteka …':
+   const unavailable=sharedPick(item,store);
+   const message=unavailable?'Skupna izbira: '+unavailable.name+' · preveri veljavnost ali količino.':rows.length?'Izberi eno od ponudb':looking?'Iskanje še poteka …':
      failures[item.id]?'Iskanje ni uspelo':!searched?'Cene še niso bile preverjene':
      sourcesByItem[item.id]?.[store]?.startsWith('ni podatka:')?'Cen trgovine trenutno ni bilo mogoče preveriti':
      'Ni potrjene primerljive ponudbe';
-   line.innerHTML=`<div class="row"><div><b>${esc(item.name)}</b><br><small>${message}</small></div>
+   line.innerHTML=`<div class="row"><div><b>${esc(item.name)}</b><br><small>${esc(message)}</small></div>
      ${rows.length||looking||!searched||failures[item.id]?'':'<span class="warn">Ni cene</span>'}</div>`;
    if(receipt)renderReceiptPrice(receipt,line);
  }
@@ -1058,9 +1108,10 @@ function renderStoreProduct(item,store){
    }
  }
  renderOfferPicker(item,store,line,rows);
+ if(sharedPick(item,store)&&!offer){const reset=document.createElement('button');reset.type='button';reset.className='soft';reset.textContent='Počisti skupno izbiro';reset.onclick=()=>saveSharedPick(item,store,null,reset);line.append(reset);}
  if(offer)line.append(toggle);
  const hasUpcoming=renderUpcoming(item,store,line);
- if(!offer&&!hasUpcoming&&!receipt)renderFlyerPrice(item,store,line);
+ if(!offer&&!sharedPick(item,store)&&!hasUpcoming&&!receipt)renderFlyerPrice(item,store,line);
  if(offer?.lastKnown&&!rows.length&&!hasUpcoming&&Object.hasOwn(offers,item.id)&&!failures[item.id]){
    const note=document.createElement('small');
    note.textContent='Trenutno ni drugih ponudb za primerjavo.';
@@ -1169,7 +1220,7 @@ async function loadManualPrices(){
  if(manualRequest?.signature===signature && Date.now()<manualRequest.expires)return;
  const request={signature,expires:Infinity};manualRequest=request;
  try{
-   const db=await (await import('./shared-lists.js?v=0.33')).connect();
+   const db=await (await import('./shared-lists.js?v=0.35')).connect();
    const prices=[];
    for(let i=0;i<names.length;i+=100){
      const {data,error}=await db.rpc('list_manual_prices',{names:names.slice(i,i+100)});
@@ -1384,7 +1435,7 @@ async function recognizeReceipt(file,store){
  finally{await worker.terminate()}
 }
 async function recognizeReceiptWithAI(file,store){
- const {connect}=await import('./shared-lists.js?v=0.33');
+ const {connect}=await import('./shared-lists.js?v=0.35');
  const client=await connect();
  const {data:{session},error}=await client.auth.getSession();
  if(error||!session)throw new Error('Za branje z AI se prijavi v razdelku Moj račun.');
@@ -1534,7 +1585,7 @@ function initReceiptImport(){
      const save=$('receiptForm').querySelector('button[type=submit]');
      save.disabled=true;
      try{
-       const {syncPrices}=await import('./price-notebook.js?v=0.33');
+       const {syncPrices}=await import('./price-notebook.js?v=0.35');
        if(await syncPrices(entries)){
          receiptMessage='Shranjeno v skupni cenik trgovca: '+entries.length+'.';
          manualRequest=null;void loadManualPrices();
@@ -1687,7 +1738,7 @@ function initProfiles(){
    const submit=event.currentTarget.querySelector('button');
    submit.disabled=true;
    try{
-     const {syncPrices,submitProposal}=await import('./price-notebook.js?v=0.33');
+     const {syncPrices,submitProposal}=await import('./price-notebook.js?v=0.35');
      if(priceAdmin){
        savePrices([row],false);
        if(!await syncPrices([row]))throw Error('Za objavo se prijavi.');

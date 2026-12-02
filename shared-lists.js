@@ -112,7 +112,7 @@ async function refreshAdmin(id){
     render();
     const rows=localNotebookPrices();
     if(rows.length){
-      const {syncPrices}=await import('./price-notebook.js?v=0.33');
+      const {syncPrices}=await import('./price-notebook.js?v=0.35');
       if(account?.id!==id)return;
       if(await syncPrices(rows)){
         manualRequest=null;
@@ -203,7 +203,7 @@ async function refreshMembers() {
 }
 
 function loadRows(id){
-  return query(client.from('shared_list_items').select('id,name,qty,bought')
+  return query(client.from('shared_list_items').select('id,name,qty,bought,shared_offer_choices(*)')
     .eq('list_id',id).order('created_at').order('id'));
 }
 
@@ -232,6 +232,10 @@ async function enterEditor(list){
     if(JSON.stringify(items)!==JSON.stringify(latest)){
       items=latest;
       render();
+      if(offerDialog.open){
+        if(!items.some(row=>row.id===offerOrigin?.dataset.offerItem))offerDialog.close();
+        else $('offerSort').onchange?.();
+      }
     }
   }
   async function change(operation,args){
@@ -239,6 +243,10 @@ async function enterEditor(list){
     if(operation==='add' || operation==='quantity'){
       await query(client.rpc('adjust_shared_item',{target:list.id,product_name:args.name??null,
         row_id:args.id??null,delta:args.delta??1}));
+    }else if(operation==='offer'){
+      const selections=client.from('shared_offer_choices');
+      if(args.pick)await query(selections.upsert({...args.pick,item_id:args.id,store:args.store},{onConflict:'item_id,store'}));
+      else await query(selections.delete().eq('item_id',args.id).eq('store',args.store));
     }else if(operation==='check'){
       await query(table().update({bought:args.bought}).eq('list_id',list.id).eq('id',args.id));
     }else if(operation==='remove'){
