@@ -54,6 +54,10 @@ async function syncAccount(user) {
   account = user;
   priceAdmin=false;
   byId('adminBadge').hidden=true;
+  byId('searchInbox').open=false;
+  byId('searchInbox').hidden=true;
+  byId('searchInboxRows').replaceChildren();
+  byId('searchInboxStatus').textContent='';
   byId('manualPrices').hidden=byId('priceInbox').hidden=!user;
   byId('priceInbox').open=false;
   byId('inboxRows').replaceChildren();
@@ -103,11 +107,11 @@ async function refreshAdmin(id){
     priceAdmin=true;
     byId('manualHint').textContent='Cena se objavi neposredno v ceniku trgovca.';
     byId('manualPriceForm').querySelector('button').textContent='Objavi ceno';
-    byId('manualPrices').hidden=byId('adminBadge').hidden=false;
+    byId('manualPrices').hidden=byId('adminBadge').hidden=byId('searchInbox').hidden=false;
     render();
     const rows=localNotebookPrices();
     if(rows.length){
-      const {syncPrices}=await import('./price-notebook.js?v=0.27');
+      const {syncPrices}=await import('./price-notebook.js?v=0.29');
       if(account?.id!==id)return;
       if(await syncPrices(rows)){
         manualRequest=null;

@@ -40,11 +40,10 @@ const persist=()=>{
  writeProfile(choicesKey,choices);
 };
 const normalize=s=>String(s||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9%,.]+/g,' ').trim();
-const productSearchKey=text=>normalize(text).replace(/\bkecap\b/g,'ketchup');
+function productSearchKey(text){return listkAliases.canonical(normalize(text));}
 function manualSearchNames(name){
  const names=[name,receiptName(name)];
- if(!/\bketchup\b/.test(productSearchKey(name)))return names;
- return [...new Set(names.flatMap(text=>[text,...['kečap','ketchup','kecap'].map(word=>text.replace(/\b(?:ke[čc]ap|ketchup)\b/gi,word))]))];
+ return [...new Set(names.flatMap(text=>[text,...listkAliases.spellings(productSearchKey(text))]))];
 }
 
 function nameOf(o){return String(o.name||o.product_name||'')}
@@ -268,7 +267,8 @@ function openOfferPicker(item,store,rows,origin){
        if(av!==bv)return av-bv;
      }
      if(sort.value==='price')return numericPrice(aPrice)-numericPrice(bPrice);
-     return Number(Boolean(a.lastKnown))-Number(Boolean(b.lastKnown))||
+     return Number(Boolean(a.substitution_reason))-Number(Boolean(b.substitution_reason))||
+       Number(Boolean(a.lastKnown))-Number(Boolean(b.lastKnown))||
        Number(offerPromotion(b)||Boolean(activeLidlPlus(b)))-Number(offerPromotion(a)||Boolean(activeLidlPlus(a)))||
        (b.match_score??100)-(a.match_score??100)||numericPrice(aPrice)-numericPrice(bPrice);
    }
@@ -360,6 +360,7 @@ function productCard(item,store,offer,current){
    standard.textContent='Pri '+item.qty+' × '+[money(effective.price)+' na kos',quantityPrice(effective)].filter(Boolean).join(' · ');
    info.append(standard);
  }
+ if(/\bhr6\b/i.test(nameOf(offer))){const note=document.createElement('small');note.textContent='AA za ponovno polnjenje';card.append(note);}
  const reason=offer.substitution_reason||(!isComparable(item,offer)?'Drugačno ali neznano pakiranje':'');
  const record=offer.lastKnown?'Zabeleženo '+new Date(offer.checked_at).toLocaleDateString('sl-SI')+' · Današnja razpoložljivost ni potrjena':
    effective?.price_status==='unverified'?'Nepotrjena cena':'';
@@ -908,7 +909,7 @@ $('newListForm').onsubmit=async event=>{
    if(button.disabled)return;
    button.disabled=true;
    try{
-     const {createWithMember}=await import('./shared-lists.js?v=0.27');
+     const {createWithMember}=await import('./shared-lists.js?v=0.29');
      await createWithMember(name,email);
      form.reset();$('shareNewList').open=false;$('createList').open=false;
    }catch(error){$('newListStatus').textContent=error.message;}
@@ -1129,7 +1130,7 @@ async function loadManualPrices(){
  if(manualRequest?.signature===signature && Date.now()<manualRequest.expires)return;
  const request={signature,expires:Infinity};manualRequest=request;
  try{
-   const db=await (await import('./shared-lists.js?v=0.27')).connect();
+   const db=await (await import('./shared-lists.js?v=0.29')).connect();
    const prices=[];
    for(let i=0;i<names.length;i+=100){
      const {data,error}=await db.rpc('list_manual_prices',{names:names.slice(i,i+100)});
@@ -1141,10 +1142,10 @@ async function loadManualPrices(){
    publicPrices=prices.sort((a,b)=>b.checked_at.localeCompare(a.checked_at));request.expires=Date.now()+60000;render();
  }catch{request.expires=Date.now()+15000}
 }
-async function fetchItemPrice(url,key,item){
+async function fetchItemPrice(url,key,item,reportMiss=false){
  const response=await fetch(url.replace(/\/$/,'')+'/functions/v1/search-prices',{
        method:'POST',headers:{'Content-Type':'application/json',apikey:key,Authorization:'Bearer '+key},
-       body:JSON.stringify({query:item.name}),signal:AbortSignal.timeout(35000)
+       body:JSON.stringify({query:item.name,reportMiss}),signal:AbortSignal.timeout(35000)
      });
      if(!response.ok)throw Error('HTTP '+response.status);
  return response.json();
@@ -1202,7 +1203,7 @@ async function search(itemToRetry){
  let count=0;
  for(const [index,item] of requested.entries()){
    try{
-     const data=await fetchItemPrice(url,key,item);
+     const data=await fetchItemPrice(url,key,item,!STORES.some(store=>includedReceiptPrice(item,store)||archiveRows(item,store).length||printedOffers(item,store).length));
      if(revision!==editorRevision)return;
      applyItemOffers(item,data);
      count+=offers[item.id].length+alternatives[item.id].length;
@@ -1337,7 +1338,7 @@ async function recognizeReceipt(file,store){
  finally{await worker.terminate()}
 }
 async function recognizeReceiptWithAI(file,store){
- const {connect}=await import('./shared-lists.js?v=0.27');
+ const {connect}=await import('./shared-lists.js?v=0.29');
  const client=await connect();
  const {data:{session},error}=await client.auth.getSession();
  if(error||!session)throw new Error('Za branje z AI se prijavi v razdelku Moj račun.');
@@ -1473,7 +1474,7 @@ function initReceiptImport(){
      const save=$('receiptForm').querySelector('button[type=submit]');
      save.disabled=true;
      try{
-       const {syncPrices}=await import('./price-notebook.js?v=0.27');
+       const {syncPrices}=await import('./price-notebook.js?v=0.29');
        if(await syncPrices(entries)){
          receiptMessage='Shranjeno v skupni cenik trgovca: '+entries.length+'.';
          manualRequest=null;void loadManualPrices();
@@ -1523,7 +1524,7 @@ function rememberProduct(name){
  preferences=[{name,count:(previous?.count||0)+1},...preferences.filter(product=>normalize(product.name)!==key)].slice(0,200);
  writeProfile(preferencesKey,preferences);
 }
-const commonProducts=['Mleko','Trajno mleko 3,5 % 1 l','Sveže mleko','Kruh','Kajzerica','Jajca 10 kos','Maslo 250 g','Kečap','Grški jogurt 500 g','Poli narezek 150 g','Sir','Čips','Baterije AA','Planinski čaj','Hrenovke','Jabolka','Banane','Krompir','Paradižnik','Pivo','Belo vino','Riž','Testenine','Moka','Kava','Mineralna voda','Sadna kaša','Plenice'];
+const commonProducts=['Mleko','Trajno mleko 3,5 % 1 l','Sveže mleko','Kruh','Kajzerica','Jajca 10 kos','Maslo 250 g','Kečap','Paradižnik','Sladkor','Sladkor v prahu','Krušne drobtine','Ovseni kosmiči','Toaletni papir','Papirnate brisače','Prozorni lepilni trak','Pšenični zdrob','Grški jogurt 500 g','Poli narezek 150 g','Sir','Čips','Baterije AA','Planinski čaj','Hrenovke','Jabolka','Banane','Krompir','Pivo','Belo vino','Riž','Testenine','Moka','Kava','Mineralna voda','Sadna kaša','Plenice'];
 function renderSuggestions(){
  const target=$('suggestions'),query=normalize($('newItem').value);
  const tokens=query.split(/\s+/).filter(Boolean);
@@ -1532,7 +1533,8 @@ function renderSuggestions(){
  const personal=[...preferences,...receiptHistory];
  for(const product of [...personal,...(query?commonProducts.map(name=>({name})):[])]){
    const key=normalize(product.name);
-   if(key&&key!==query&&tokens.every(token=>key.includes(token)||productSearchKey(product.name).includes(productSearchKey(token)))&&!matches.has(key))matches.set(key,product);
+   const names=[key,...listkAliases.spellings(productSearchKey(product.name)).map(normalize)];
+   if(key&&key!==query&&names.some(name=>tokens.every(token=>name.includes(token)))&&!matches.has(key))matches.set(key,product);
  }
  const ranked=[...matches.entries()].sort(([a,x],[b,y])=>
    (y.count||0)-(x.count||0)||Number(b.startsWith(query))-Number(a.startsWith(query)));
@@ -1623,7 +1625,7 @@ function initProfiles(){
    const submit=event.currentTarget.querySelector('button');
    submit.disabled=true;
    try{
-     const {syncPrices,submitProposal}=await import('./price-notebook.js?v=0.27');
+     const {syncPrices,submitProposal}=await import('./price-notebook.js?v=0.29');
      if(priceAdmin){
        savePrices([row],false);
        if(!await syncPrices([row]))throw Error('Za objavo se prijavi.');

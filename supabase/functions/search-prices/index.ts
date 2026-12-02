@@ -1,3 +1,4 @@
+import "./product-aliases.js";
 import {getDocumentProxy,getResolvedPDFJS} from "npm:unpdf@1.4.0";
 
 // CenejsiNakup Edge Function - quality-first adapter version
@@ -95,7 +96,7 @@ function parseQuantity(text:string):{amount:number;unit:"l"|"kg"|"kos"|"list"|"r
   return {amount:each*count,unit:unit.endsWith("g")?"kg":"l",label,count,each};
 }
 function productType(text:string):string|null {
- const n=norm(text);
+ const n=matchingText(text);
  if(diaperProduct(n))return "diapers";
  if(/\b(cokoladno|kakav|cocoa|chocolate|napitek|drink)\b/.test(n)&&/\bmlek/.test(n))return "chocolate-milk";
  if(/\b(mleko|milk|milch)\b/.test(n))return "milk";
@@ -157,12 +158,11 @@ function packageQuantity(name:string,weight="",description=""){
  return parseQuantity(name)??parseQuantity(weight)??(productType(name)==="milk"?null:parseQuantity(description));
 }
 const measuredPackage=/\b(?:(?:\d+\s*[x×]\s*)?\d+(?:[.,]\d+)?\s*(?:kg|g|ml|cl|dl|l|kos(?:ov|i|a)?|kom|list(?:ov|i|a)?|rol(?:ic[ae]?|e|a)?|zvitk(?:ov|i|a)))\b/gi;
-// Keep retailer spellings for network lookups, and one token for comparing names.
-function ketchupSpellings(term:string){
- return /\b(?:ke[čc]ap|ketchup)\b/i.test(term)
-   ?["kečap","ketchup"].map(word=>term.replace(/\b(?:ke[čc]ap|ketchup)\b/gi,word)):[term];
-}
-function matchingText(text:string){return norm(text).replace(/\bkecap\b/g,"ketchup");}
+const aliases=(globalThis as typeof globalThis & {listkAliases:{
+ canonical:(text:string)=>string; spellings:(text:string)=>string[]; has:(word:string)=>boolean;
+}}).listkAliases;
+const productSpellings=aliases.spellings;
+function matchingText(text:string){return aliases.canonical(norm(text));}
 function searchWords(q:string){
  return matchingText(q.replace(measuredPackage," "))
    .split(" ").filter(word=>word.length>=3&&/^[a-z]/.test(word)&&!["pak","kos","kom"].includes(word));
@@ -203,7 +203,7 @@ function hazelnutSpread(name:string,brand=""){
  const title=norm(name);
  const product=norm(name+" "+brand);
  if(/\b(?:sladoled\w*|keks\w*|piskot\w*|biskvit\w*|rogljic\w*|vaflj\w*|bonbon\w*|dariln\w*)\b/.test(title))return false;
- return /^(?:ferrero )?nutella(?: ferrero)?$/.test(searchWords(name).join(" "))||
+ return /\b(?:nutoka|choco nussa)\b/.test(title)||/^(?:ferrero )?nutella(?: ferrero)?$/.test(searchWords(name).join(" "))||
    /\bnamaz\w*\b/.test(title)&&/\b(?:lesnik\w*|nutoka|choco nussa|nocciolata|nutella)\b/.test(product);
 }
 const rollWord=/\bstruck(?:a|e|o|i|ami|ah)?\b/;
@@ -218,6 +218,11 @@ function rollQuery(input:string){
 function queryMatches(q:string,name:string,description="",weight="",brand=""):boolean {
  const title=norm(name);const combined=name+' '+description;
  const requestedWords=norm(q);
+ const family=matchingText(q);
+ if(family.includes("papirnatebrisace")&&/\b(?:tekstil\w*|bombaz\w*|lanene|mikrovlak\w*)\b/.test(title))return false;
+ const chemistry=requestedWords.match(/\b(?:hr6|lr6)\b/)?.[0];
+ if(chemistry&&!norm(combined).split(" ").includes(chemistry))return false;
+
  if(rollWord.test(requestedWords)){
   const target=parseQuantity(q);
   return breadRoll(name)&&(!target||sameQuantity(target,packageQuantity(name,weight,description)))&&
@@ -431,8 +436,8 @@ function tusProductPricing(html:string,price:number|null){
 async function searchTus(q:string){
  const terms=discoveryTerms(q);
  if(!terms.length)return [];
- const storefront=ketchupSpellings(terms.join(" ")).map(term=>tusStoreLinks(term));
- const catalogues=ketchupSpellings(terms[0]).map(term=>tusApiLinks(q,term));
+ const storefront=productSpellings(terms.join(" ")).map(term=>tusStoreLinks(term));
+ const catalogues=productSpellings(terms[0]).map(term=>tusApiLinks(q,term));
  const [stores,apis,category]=await Promise.all([
    Promise.allSettled(storefront),Promise.allSettled(catalogues),
    (productType(q)==="laundry"?tusLaundryCards():Promise.resolve([])).catch(()=>[])
@@ -651,7 +656,7 @@ const lidlProductAliases=[
     categories:["/h/sadje-in-zelenjava/h10071012","/h/zamrznjena-hrana-zamrznjena-hrana/h10071049"],
     exclude:/\b(?:kock\w*|osnov\w*|zacin\w*)\b/},
   {words:/\b(?:(?:kuhinjsk\w*|papirnat\w*)\s+(?:papirnat\w*\s+)?brisac\w*|papir za kuhinjo)\b/,label:"kuhinjske brisače",
-    categories:["/h/higienicni-papir/h10096290"],exclude:/\b(?:vlazn\w*|tekstiln\w*)\b/},
+    categories:["/h/higienicni-papir/h10096290"],exclude:/\b(?:vlazn\w*|tekstil\w*|bombaz\w*|lanene|mikrovlak\w*)\b/},
   {words:/\b(?:toaletn\w* papir\w*|wc (?:papir\w*|rolic\w*)|papir za wc)\b/,label:"toaletni papir",
     categories:["/h/higienicni-papir/h10096290"],exclude:/\bvlazn\w*\b/},
   {words:/\b(?:zobn\w* (?:past\w*|krem\w*)|past\w* za zobe)\b/,label:"zobna pasta",categories:["/h/zdravje-in-lepota/h10096275"]},
@@ -721,7 +726,7 @@ async function searchLidlListings(q:string,upcoming=false){
   if(!terms.length)return [];
   const alias=lidlAlias(q);
   const term=/\balpsko\b/.test(norm(q))?"alpsko mleko":alias?.label??terms.join(" ");
-  const searches=ketchupSpellings(term).map(text=>lidlBase+"/q/search?q="+encodeURIComponent(text));
+  const searches=productSpellings(aliases.has(terms[0])?terms.join(" "):term).map(text=>lidlBase+"/q/search?q="+encodeURIComponent(text));
   const catalogue=await lidlCatalogueUrls().catch(()=>[]);
   const urls=[...catalogue,...categories.map(path=>lidlBase+path),...(upcoming?[]:searches)];
   const pages=await Promise.allSettled(urls.map(async url=>lidlGridOffers(await lidlPage(url),url,q,upcoming)));
@@ -1164,7 +1169,7 @@ function candidateRanker(q:string,terms:string[],target=parseQuantity(q)){
       return 2+1/(1+Math.abs(size.amount-target.amount)*1000);
     }
     const hits=wanted.filter(contains).length;
-    if(hazelnut&&/\b(?:namaz\w*|nutella)\b/.test(slug)&&hazelnutSpread(slug))return 3;
+    if(hazelnut&&hazelnutSpread(slug))return 3;
     if(!hits)return 0;
     const type=requestedMilk?milkType(slug):null;
     if(type&&type!==requestedMilk)return 0;
@@ -1191,7 +1196,7 @@ async function searchRetailer(store:"Spar"|"Mercator",q:string,target=parseQuant
   const base=spar?"https://online.spar.si":"https://mercatoronline.si";
   const terms=discoveryTerms(q);
   if(!terms.length)return [];
-  const variants=ketchupSpellings(greekYogurt(q)?"grški":terms.join(" "));
+  const variants=productSpellings(greekYogurt(q)?"grški":terms.join(" "));
   if(spar&&productType(q)==="laundry"&&detergentForm(q)==="liquid")variants.push(["gel za pranje",...laundryTerms(q)].join(" "));
   let paths:string[];
   if(spar){
@@ -1307,9 +1312,9 @@ function familyAlternatives(query:string):Substitution[]{
 
 
 function productSubstitution(query:string):Substitution|null{
- if(norm(query)==="papirnate brisace")return {
+ if(matchingText(query)==="papirnatebrisace")return {
    query:"Kuhinjske brisače",reason:"Kuhinjske papirnate brisače",
-   rank:o=>/\b(?:list|rol)\w*/.test(norm(o.unit??""))?0.25:Infinity
+   rank:o=>/\b(?:list|rol)\w*/.test(norm(o.unit??""))&&!/\b(?:tekstil\w*|bombaz\w*|lanene|mikrovlak\w*)\b/.test(norm(o.name))?0.25:Infinity
  };
  if(breadRoll(query)&&norm(query)!=="strucka")return {
    query:"Štručka",reason:"Druga vrsta ali pakiranje štručke",rank:o=>breadRoll(o.name)?0.35:Infinity
@@ -1635,6 +1640,26 @@ function warehouseConnection(){
  if(!api||!key||!/^https:\/\/[a-z0-9-]+\.supabase\.co\/?$/.test(api))return null;
  return {rpc:api.replace(/\/$/,"")+"/rest/v1/rpc/",headers:{"Content-Type":"application/json",apikey:key,Authorization:"Bearer "+key}};
 }
+async function searchInboxRpc(name:string,body:Record<string,unknown>){
+ const db=warehouseConnection();
+ if(!db)throw new Error("Search inbox unavailable");
+ const response=await fetch(db.rpc+name,{method:"POST",headers:db.headers,body:JSON.stringify(body),signal:AbortSignal.timeout(2500)});
+ if(!response.ok)throw new Error("Search inbox HTTP "+response.status);
+ return response;
+}
+async function approvedTerms(terms:string[]){
+ try{
+   const response=await searchInboxRpc("resolve_product_terms",{terms});
+   const rows: {term:string;target:string}[]=await response.json();
+   return new Map(rows.map(row=>[row.term,row.target]));
+ }catch{return new Map<string,string>();}
+}
+async function noteMissingProduct(query:string){
+ const response=await archiveResponse([query],true);
+ if(!response.ok)return;
+ const data=await response.json();
+ if(data.results[0]?.offers?.length===0)await searchInboxRpc("note_product_miss",{search_term:query});
+}
 async function storeNotebookOffers(rows:PriceOffer[]){
  const connection=warehouseConnection();
  if(!connection)return 0;
@@ -1915,10 +1940,11 @@ async function archiveResponse(input:unknown,allStores:boolean){
      (productType(query)!=="diapers"||Boolean(requestedDiaperSize(query))),
    ...(rule?{substitution_reason:rule.reason}:{})}];
  }
+ const approved=await approvedTerms(input as string[]);
  const results=await Promise.all([...new Set(input as string[])].map(async query=>{
-  const q=rollQuery(query).replace(/\bpračni(?=\s+praš)/gi,"pralni");
+  const q=rollQuery(approved.get(query)??query).replace(/\bpračni(?=\s+praš)/gi,"pralni");
   const terms=discoveryTerms(q);
-  const searches=ketchupSpellings(terms.includes("ketchup")?"ketchup":terms[0]??"").map(term=>({term,rule:null as Substitution|null}));
+  const searches=productSpellings(terms.find(aliases.has)??terms[0]??"").map(term=>({term,rule:null as Substitution|null}));
   for(const rule of [hoferSubstitution(q),hoferLaundryAlternative(q),productSubstitution(q),brandSubstitution(q),packageSubstitution(q),...familyAlternatives(q)]){
    if(!rule)continue;
    if(nutellaQuery(q)&&hazelnutSpreadQuery(rule.query))searches.push({term:"nutoka",rule},{term:"namaz",rule});
@@ -1950,7 +1976,8 @@ async function handleSearch(req:Request){
   if(body.action==="retailer-archive")return await archiveResponse(body.queries,true);
   const input=String(body.query||"").trim();
   if(input.length<2||input.length>100)throw new Error("Vnesi iskalni niz med 2 in 100 znaki.");
-  const corrected=rollQuery(input).replace(/\bpračni(?=\s+praš)/gi,"pralni");
+  const approved=await approvedTerms([input]);
+  const corrected=rollQuery(approved.get(input)??input).replace(/\bpračni(?=\s+praš)/gi,"pralni");
   const q=/\bjajca\b/i.test(corrected)&&!parseQuantity(corrected)&&/\s[1-9]\d{0,2}$/.test(corrected)?corrected+" kos":corrected;
   const offers:any[]=[];
   const alternatives:any[]=[];
@@ -2086,6 +2113,11 @@ async function handleSearch(req:Request){
   const record=storeNotebookOffers([...offers,...alternatives,...upcoming]).catch(error=>
     console.warn("Price notebook unavailable",error instanceof Error?error.name:"Error"));
   const runtime=(globalThis as typeof globalThis&{EdgeRuntime?:{waitUntil:(task:Promise<unknown>)=>void}}).EdgeRuntime;
+  if(body.reportMiss===true&&!approved.has(input)&&!offers.length&&!alternatives.length&&!upcoming.length&&
+    Object.values(sources).some(status=>!status.startsWith("ni podatka"))){
+    const missing=noteMissingProduct(input).catch(()=>console.warn("Search miss unavailable"));
+    if(runtime)runtime.waitUntil(missing);else await missing;
+  }
   if(runtime)runtime.waitUntil(record);
   else await record;
   const summary={total:offers.length,eligible:offers.filter(x=>x.eligible_for_basket).length,unverified:offers.filter(x=>x.price_status==="unverified").length,expired:offers.filter(x=>x.price_status==="expired").length};
