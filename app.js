@@ -236,8 +236,24 @@ offerDialog.addEventListener('close',()=>{
  offerOrigin=null;
 });
 $('offerClose').onclick=()=>offerDialog.close();
+const favouritesKey='cn_retailer_favourites_v1';
+let favourites=new Set(readProfile(favouritesKey,[]));
+function favouriteId(store,offer){
+ return JSON.stringify([store,nameOf(offer),brandOf(offer),offer.unit,offer.lidl_variant].map(normalize));
+}
+function isFavourite(store,offer){return favourites.has(favouriteId(store,offer));}
 function renderOfferPicker(item,store,line,rows){
  if(!rows.length)return;
+ const starred=rows.filter(offer=>isFavourite(store,offer));
+ if(starred.length){
+   const section=document.createElement('section'), heading=document.createElement('h4'),grid=document.createElement('div');
+   heading.textContent='Priljubljeni izdelki';
+   grid.className='offer-grid';
+   const current=selected(item,store);
+   grid.append(...starred.map(offer=>productCard(item,store,offer,current,()=>render())));
+   section.append(heading,grid);
+   line.append(section);
+ }
  const button=document.createElement('button');
  button.className='soft offer-open';
  button.type='button';
@@ -272,10 +288,12 @@ function openOfferPicker(item,store,rows,origin){
        Number(offerPromotion(b)||Boolean(activeLidlPlus(b)))-Number(offerPromotion(a)||Boolean(activeLidlPlus(a)))||
        (b.match_score??100)-(a.match_score??100)||numericPrice(aPrice)-numericPrice(bPrice);
    }
+   const other=rows.filter(offer=>!isFavourite(store,offer));
    for(const [title,group] of [
-     ['Ujema se z iskanjem',rows.filter(o=>!o.lastKnown&&match(o))],
-     ['Podobni izdelki',rows.filter(o=>!o.lastKnown&&!match(o))],
-     ['Prejšnje ponudbe',rows.filter(o=>o.lastKnown)]
+     ['Priljubljeni izdelki',rows.filter(offer=>isFavourite(store,offer))],
+     ['Ujema se z iskanjem',other.filter(o=>!o.lastKnown&&match(o))],
+     ['Podobni izdelki',other.filter(o=>!o.lastKnown&&!match(o))],
+     ['Prejšnje ponudbe',other.filter(o=>o.lastKnown)]
    ]){
      if(!group.length)continue;
      const section=document.createElement('section');
@@ -283,7 +301,7 @@ function openOfferPicker(item,store,rows,origin){
      heading.textContent=title;
      const grid=document.createElement('div');
      grid.className='offer-grid';
-     grid.append(...group.sort(compare).map(offer=>productCard(item,store,offer,current)));
+     grid.append(...group.sort(compare).map(offer=>productCard(item,store,offer,current,refresh)));
      section.append(heading,grid);
      output.append(section);
    }
@@ -306,7 +324,7 @@ function finishOfferPick(item){
  const next=[...document.querySelectorAll('.offer-open')].find(button=>button.dataset.offerItem===item.id);
  (next??$('storesHeading')).focus({preventScroll:true});
 }
-function productCard(item,store,offer,current){
+function productCard(item,store,offer,current,refresh){
  const card=document.createElement('article');
  card.className='offer-card';
  const effective=offerForQuantity(offer,item),{name,title,brand,variant}=offerPresentation(offer);
@@ -326,6 +344,25 @@ function productCard(item,store,offer,current){
    img.src=offer.image_url;
    photo.append(img);
  }
+ const star=document.createElement('button'),id=favouriteId(store,offer);
+ star.type='button';star.className='favourite-star';
+ star.dataset.favourite=id;
+ star.textContent=favourites.has(id)?'★':'☆';
+ star.setAttribute('aria-pressed',String(favourites.has(id)));
+ star.setAttribute('aria-label','Priljubljeni izdelek: '+name);
+ star.onclick=()=>{
+   if(favourites.has(id))favourites.delete(id);else favourites.add(id);
+   writeProfile(favouritesKey,[...favourites]);
+   if(offerDialog.open){
+     render();
+     offerOrigin=[...document.querySelectorAll('.offer-open')].find(button=>button.dataset.offerItem===item.id);
+   }
+   refresh();
+   const container=offerDialog.open?offerDialog:$('stores');
+   const target=[...container.querySelectorAll('.favourite-star')].find(button=>button.dataset.favourite===id);
+   (target??[...container.querySelectorAll('.offer-open')].find(button=>button.dataset.offerItem===item.id))?.focus({preventScroll:true});
+ };
+ photo.append(star);
  card.append(photo);
  const info=document.createElement('div');
  info.className='product-info';
@@ -1568,6 +1605,7 @@ function switchProfile(id){
  listState=loadListState();
  items=activeList().items;
  choices=readProfile(choicesKey,{});
+ favourites=new Set(readProfile(favouritesKey,[]));
  receiptHistory=readProfile(receiptKey,[]);
  preferences=readProfile(preferencesKey,[]);
  includeUnverified=readProfile(infoKey,false);
