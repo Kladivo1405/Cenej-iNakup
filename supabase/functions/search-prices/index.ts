@@ -159,7 +159,7 @@ function packageQuantity(name:string,weight="",description=""){
 }
 const measuredPackage=/\b(?:(?:\d+\s*[x×]\s*)?\d+(?:[.,]\d+)?\s*(?:kg|g|ml|cl|dl|l|kos(?:ov|i|a)?|kom|list(?:ov|i|a)?|rol(?:ic[ae]?|e|a)?|zvitk(?:ov|i|a)))\b/gi;
 const aliases=(globalThis as typeof globalThis & {listkAliases:{
- receiptKey:(text:string)=>string; receiptSpellings:(text:string)=>string[];
+ receiptMatches:(query:string,name:string)=>boolean; receiptSpellings:(text:string)=>string[];
  canonical:(text:string)=>string; spellings:(text:string)=>string[]; has:(word:string)=>boolean;
 }}).listkAliases;
 const productSpellings=aliases.spellings;
@@ -1911,9 +1911,9 @@ async function sharedPriceRows(queries:string[]):Promise<SharedPrice[]>{
  return rows.sort((a,b)=>b.observed_on.localeCompare(a.observed_on));
 }
 function sharedOffers(query:string,rows:SharedPrice[]){
- const key=aliases.receiptKey(withoutPackaging(query)),requested=parseQuantity(query);
+ const name=withoutPackaging(query),requested=parseQuantity(query);
  return rows.flatMap(row=>{
-   if(aliases.receiptKey(withoutPackaging(row.product_name))!==key)return [];
+   if(!aliases.receiptMatches(name,withoutPackaging(row.product_name)))return [];
    if(requested&&!sameQuantity(requested,packageQuantity(row.product_name,row.packaging)))return [];
    const store=Object.keys(notebookRetailers).find(name=>notebookRetailers[name]===row.retailer_id);
    if(!store||!(Number(row.price_eur)>0))return [];
