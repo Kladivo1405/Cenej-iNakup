@@ -72,6 +72,7 @@ input::placeholder{color:#a4b0a6}
 .list-card small{color:var(--muted);overflow-wrap:anywhere}
 #deleteListDialog{padding:20px;max-width:380px}
 #deleteListDialog h2{overflow-wrap:anywhere}
+#sharedCards .list-card{background:#202d40;border-color:#536f95}#sharedCards .list-card:hover{background:#2a3b53}
 .list-card:hover{background:#26392a}
 .list-card strong{font-size:19px;overflow-wrap:anywhere}
 .list-progress{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:10px;margin-bottom:13px;color:#dceade;font-size:13px}
@@ -147,13 +148,18 @@ input::placeholder{color:#a4b0a6}
  <button id="inboxMore" class="light" type="button" hidden>Prikaži več</button></details>
  <details id="searchInbox" hidden><summary>Iskanja brez zadetkov</summary>
  <p id="searchInboxStatus" role="status"></p><div id="searchInboxRows"></div></details>
- <p id="authStatus" role="status"></p></section>
+ <details id="legacyProfiles" hidden><summary>Profili na tej napravi</summary><label>Profil <select id="profileSelect"></select></label><p id="profileStatus" role="status"></p></details>
+ <p id="notebookSyncStatus" role="status"></p><p id="sharedStatus" role="status"></p><p id="authStatus" role="status"></p></section>
  <div class="list-page-heading"><h2 id="overviewHeading" tabindex="-1">Nakupovalni seznami</h2><a id="analyticsTab" href="#analitika" class="soft">Analitika</a></div>
  <div id="listCards"></div><div id="sharedCards"></div>
  <details class="card" id="createList"><summary>＋ Nov seznam</summary>
  <form id="newListForm"><input id="newListName" aria-label="Ime seznama" placeholder="Ime seznama" maxlength="60" required><details id="shareNewList"><summary>Dodaj uporabnika</summary>
  <label>E-pošta registriranega uporabnika <input id="newMemberEmail" type="email" disabled placeholder="ime@primer.si"></label></details>
- <button class="primary">Ustvari</button><span id="newListStatus" role="status"></span></form></details>
+ <button class="primary">Ustvari</button><span id="newListStatus" role="status"></span></form><details id="sharedAccount" hidden><summary>Ustvari skupni listek s povabilom</summary><div>
+
+<form id="sharedCreate" class="add"><input id="sharedName" placeholder="Ime novega listka" aria-label="Ime novega listka" maxlength="80" required><button class="soft">Ustvari</button></form>
+<label><input id="sharedCopy" type="checkbox" style="width:auto" checked> Kopiraj moj trenutni listek</label></div></details></details>
+ <div id="overviewReceipt"></div>
 </section>
 <section id="analyticsView" hidden aria-labelledby="analyticsHeading">
  <div class="list-page-heading"><h2 id="analyticsHeading" tabindex="-1">Analitika porabe</h2><a href="#seznami">← Seznami</a></div>
@@ -184,7 +190,10 @@ input::placeholder{color:#a4b0a6}
    <button class="light" id="clear" type="button">Počisti listek</button>
   </div>
  </div>
-<details class="card"><summary>Naloži račun</summary>
+<details class="card" id="sharedTools" hidden><summary>Deljenje listka</summary><button id="sharedInvite" type="button" class="soft" hidden>Pripravi povabilo</button><p id="sharedLinkRow" hidden><label>Povezava za eno pridružitev <input id="sharedLink" readonly></label><button id="sharedCopyLink" type="button" class="light">Kopiraj povezavo</button></p>
+<div id="sharedMembers" hidden><details><summary>Dodaj uporabnika</summary><form id="memberForm"><label>E-pošta registriranega uporabnika <input id="memberEmail" type="email" required></label><button class="primary">Dodaj</button></form></details><h3>Dostop do listka</h3><div id="sharedMemberRows"></div></div><p id="shareEditorStatus" role="status"></p>
+</details>
+<div id="listReceipt"></div><details class="card" id="receiptPanel"><summary>Naloži račun</summary>
 <form id="receiptForm" novalidate>
 <p><label>Trgovina <select id="receiptStore" required><option value="">Izberi trgovino</option></select></label></p>
 <p><label>Način branja <select id="receiptMode"><option value="ai">AI (privzeto)</option><option value="local">Lokalno v brskalniku</option></select></label></p>
@@ -205,29 +214,7 @@ input::placeholder{color:#a4b0a6}
 <p id="receiptSaveStatus" class="warn" role="status"></p></fieldset></form></details>
 </section>
 <div id="overviewTools">
-<details class="card" id="sharedTools"><summary>Skupni nakupovalni listki</summary>
-
-<div id="sharedAccount" hidden>
-
-<form id="sharedCreate" class="add"><input id="sharedName" placeholder="Ime novega listka" aria-label="Ime novega listka" maxlength="80" required><button class="soft">Ustvari</button></form>
-<label><input id="sharedCopy" type="checkbox" style="width:auto" checked> Kopiraj moj trenutni listek</label>
-<div class="row" style="flex-wrap:wrap;margin-top:12px"><label>Skupni listek <select id="sharedSelect"></select></label><button id="sharedInvite" type="button" class="soft" hidden>Pripravi povabilo</button></div>
-<p id="sharedLinkRow" hidden><label>Povezava za eno pridružitev <input id="sharedLink" readonly></label><button id="sharedCopyLink" type="button" class="light">Kopiraj povezavo</button></p>
-<div id="sharedMembers" hidden><details><summary>Dodaj uporabnika</summary><form id="memberForm"><label>E-pošta registriranega uporabnika <input id="memberEmail" type="email" required></label><button class="primary">Dodaj</button></form></details><h3>Dostop do listka</h3><div id="sharedMemberRows"></div></div>
-<div id="sharedBasket" hidden>
-<button type="button" class="primary" id="openShared">Odpri listek</button>
-</div></div>
-<p id="sharedStatus" class="status" role="status"></p>
-</details>
-<details class="card"><summary>Lokalni profili na tej napravi</summary>
-<label>Profil <select id="profileSelect"></select></label>
-<details id="newProfile" style="margin-top:10px"><summary>Nov profil</summary>
-<form id="profileForm" class="add"><input id="profileName" aria-label="Ime profila" maxlength="40" required><button class="soft">Ustvari</button></form>
-</details><div id="profileStatus" class="status" role="status"></div></details>
-<details class="card" id="personalPrices"><summary>Moji računi in ročne cene</summary>
-<button id="notebookSync" class="soft" type="button">Prenesi cene iz te naprave v moj račun</button>
-<p id="notebookSyncStatus" class="status" role="status"></p></details>
-<details class="card" id="connectionSettings"><summary>Povezava s Supabase</summary><p class="muted">Če si povezavo že shranil v prejšnji različici, ostane shranjena v istem brskalniku. Uporabi samo publishable/anon ključ, nikoli secret ali service_role ključa.</p><div class="config"><input id="sburl" placeholder="https://projekt.supabase.co" aria-label="Supabase URL"><input id="sbkey" placeholder="Publishable / anon key" aria-label="Supabase ključ"><button class="soft" id="save">Shrani</button></div><p class="status" id="configState"></p><details><summary>Stanje virov</summary><div class="source" id="sources">Še ni iskanja.</div></details></details></div>
+<details class="card" id="connectionSettings" hidden><summary>Povezava s Supabase</summary><p class="muted">Če si povezavo že shranil v prejšnji različici, ostane shranjena v istem brskalniku. Uporabi samo publishable/anon ključ, nikoli secret ali service_role ključa.</p><div class="config"><input id="sburl" placeholder="https://projekt.supabase.co" aria-label="Supabase URL"><input id="sbkey" placeholder="Publishable / anon key" aria-label="Supabase ključ"><button class="soft" id="save">Shrani</button></div><p class="status" id="configState"></p><details><summary>Stanje virov</summary><div class="source" id="sources">Še ni iskanja.</div></details></details></div>
 <section id="cardsView" aria-labelledby="cardsHeading" hidden>
  <h2 id="cardsHeading" tabindex="-1">Moje kartice</h2>
  <p>Izberi trgovca. S fotografije ali posnetka zaslona se na tej napravi shrani samo koda.</p>
@@ -270,4 +257,4 @@ input::placeholder{color:#a4b0a6}
  <div class="picker-controls"><label>Razvrsti <select id="offerSort"><option value="promotion">Najprej akcije</option><option value="unit">Cena na enoto</option><option value="price">Cena pakiranja</option></select></label><button id="offerReset" type="button" class="light">Samodejna izbira</button></div></div>
  <p id="offerError" role="status"></p><div id="offerGroups"></div>
 </dialog>
-</main><script src="./vendor/supabase/supabase.js"></script><script src="./leaflet-kw49.js"></script><script src="./supabase/functions/search-prices/product-aliases.js?v=3"></script><script src="./spending.js?v=2"></script><script src="./app.js?v=0.36"></script><script src="./wallet.js"></script><script type="module" src="./shared-lists.js?v=0.36"></script><script type="module" src="./price-notebook.js?v=0.36"></script></body></html>
+</main><script src="./vendor/supabase/supabase.js"></script><script src="./leaflet-kw49.js"></script><script src="./supabase/functions/search-prices/product-aliases.js?v=3"></script><script src="./spending.js?v=3"></script><script src="./app.js?v=0.37"></script><script src="./wallet.js"></script><script type="module" src="./shared-lists.js?v=0.37"></script><script type="module" src="./price-notebook.js?v=0.37"></script></body></html>

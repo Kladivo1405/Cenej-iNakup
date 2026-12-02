@@ -16,14 +16,13 @@ if (invitation) {
 
 let client, account, lists = [], current = '', generation = 0;
 let updating = false;
-const status = message => { byId('sharedStatus').textContent = message; };
+const status = message => { byId('sharedStatus').textContent = byId('shareEditorStatus').textContent = message; };
 
 export async function connect() {
   if (client) return client;
   const configuredUrl = localStorage.getItem('cn_sb_url')?.replace(/\/$/, '');
-  if (configuredUrl && configuredUrl !== project) throw new Error('Za prijavo izberi projekt cenejsi-nakup v nastavitvah povezave.');
   const savedKey = localStorage.getItem('cn_sb_key');
-  const key = isPublicSupabaseKey(savedKey || '') ? savedKey : accountPublicKey;
+  const key = configuredUrl===project && isPublicSupabaseKey(savedKey || '') ? savedKey : accountPublicKey;
   client = window.supabase.createClient(project, key, {auth: {flowType: 'pkce'}});
   client.auth.onAuthStateChange((event, session) => {
     setTimeout(() => syncAccount(session?.user), 0);
@@ -54,6 +53,9 @@ async function syncAccount(user) {
   account = user;
   window.dispatchEvent(new CustomEvent('wallet-account',{detail:user?.id||null}));
   priceAdmin=false;
+  byId('connectionSettings').hidden=true;
+  byId('connectionSettings').open=false;
+  byId('priceSettings').hidden=true;
   byId('adminBadge').hidden=true;
   byId('searchInbox').open=false;
   byId('searchInbox').hidden=true;
@@ -80,7 +82,7 @@ async function syncAccount(user) {
     clearPendingEmail();
     byId('authStatus').textContent = '';
   }
-  byId('sharedBasket').hidden = true;
+  byId('sharedTools').hidden=true;
   byId('sharedInvite').hidden = true;
   byId('sharedMembers').hidden = true;
   byId('sharedMemberRows').replaceChildren();
@@ -110,16 +112,9 @@ async function refreshAdmin(id){
     byId('manualPriceForm').querySelector('button').textContent='Objavi ceno';
     byId('manualPrices').hidden=byId('adminBadge').hidden=byId('searchInbox').hidden=false;
     render();
-    const rows=localNotebookPrices();
-    if(rows.length){
-      const {syncPrices}=await import('./price-notebook.js?v=0.36');
-      if(account?.id!==id)return;
-      if(await syncPrices(rows)){
-        manualRequest=null;
-        if(!byId('pricesView').hidden||!byId('listView').hidden)void loadManualPrices();
-      }
-    }
-  }catch{byId('notebookSyncStatus').textContent='Prenos cen lahko ponoviš z gumbom za prenos iz naprave.'}
+    byId('connectionSettings').hidden=false;
+    if(location.hash==='#nastavitve')byId('connectionSettings').open=true;
+  }catch{ /* Keep administrator settings hidden when the check fails. */ }
 }
 
 function hideLink() {
@@ -143,7 +138,7 @@ async function refreshLists(onlyChanges=false) {
     button.className='list-card';
     const title=document.createElement('strong'),members=document.createElement('small');
     title.textContent=list.name;
-    members.textContent=list.other_members.length?'Deliš z: '+list.other_members.join(', '):'Skupni listek · Za zdaj samo ti';
+    members.textContent=list.other_members.length?'Skupni listek · Deliš z: '+list.other_members.join(', '):'Skupni listek · Za zdaj samo ti';
     button.append(title,members);
     button.onclick=action(async()=>{ await enterEditor(list); });
     if(list.owner_id===account.id){
@@ -153,18 +148,15 @@ async function refreshLists(onlyChanges=false) {
       }));
     }else cards.append(button);
   }
-  const select = byId('sharedSelect');
-  select.replaceChildren(...lists.map(list => new Option(list.name, list.id)));
-  select.value = lists.some(list => list.id === current) ? current : lists[0]?.id || '';
-  await openList(select.value);
+  if(sharedEditor)await openList(sharedEditor.id);
 }
 
 async function openList(id) {
-  current = id;
-  byId('sharedSelect').value=id;
+  current=id;
   generation++;
+  byId('shareEditorStatus').textContent='';
   hideLink();
-  byId('sharedBasket').hidden = !id;
+
   const owner = lists.some(list => list.id === id && list.owner_id === account?.id);
   byId('sharedInvite').hidden = !owner;
   byId('sharedMembers').hidden = !owner;
@@ -257,9 +249,10 @@ async function enterEditor(list){
     }
     await reload();
   }
-  const editor={id:list.id,name:list.name,change,reload};
+  const editor={id:list.id,name:list.name,owner:list.owner_id===user,change,reload};
   selectEditor(editor,rows);
   location.hash='listek';
+  await openList(list.id);
 }
 
 const pendingEmailKey = 'cn_signup_email';
@@ -321,9 +314,9 @@ if (sessionStorage.getItem(pendingEmailKey)) showCode(sessionStorage.getItem(pen
 export async function createWithMember(name,email){
   const db=await connect();
   if(!account)throw new Error('Najprej se prijavi v razdelku Moj račun.');
-  current=await query(db.rpc('share_list_by_email',{member_email:email,list_name:name}));
+  const created=await query(db.rpc('share_list_by_email',{member_email:email,list_name:name}));
   await refreshLists();
-  await enterEditor(lists.find(list=>list.id===current));
+  await enterEditor(lists.find(list=>list.id===created));
   status('Skupni listek je ustvarjen. Oba ga lahko urejata.');
 }
 byId('memberForm').onsubmit=action(async()=>{
@@ -338,14 +331,12 @@ byId('sharedCreate').onsubmit = action(async () => {
   const name = input.value.trim();
   if (!name) return;
   const initial = byId('sharedCopy').checked ? items.map(({name, qty}) => ({name, qty})) : [];
-  current = await query(client.rpc('create_shared_list',{list_name:name,initial_items:initial}));
+  const created = await query(client.rpc('create_shared_list',{list_name:name,initial_items:initial}));
   input.value = '';
   await refreshLists();
-  await enterEditor(lists.find(list=>list.id===current));
+  await enterEditor(lists.find(list=>list.id===created));
   status('Skupni listek je ustvarjen.');
 });
-byId('sharedSelect').onchange = action(event => openList(event.target.value));
-byId('openShared').onclick=action(()=>enterEditor(lists.find(list=>list.id===current)));
 byId('sharedInvite').onclick = action(async () => {
   const token = await query(client.rpc('invite_to_shared_list',{target:current}));
   const link = new URL(appUrl);
