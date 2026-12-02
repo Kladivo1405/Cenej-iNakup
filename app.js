@@ -792,14 +792,15 @@ function renderStoreNavigation(results){
  }
 }
 function showView(focus=false){
- const view={'#cene':'prices','#listek':'list'}[location.hash]||'overview';
+ const view={'#cene':'prices','#listek':'list','#kartice':'cards'}[location.hash]||'overview';
  if(view!=='prices'&&offerDialog.open)offerDialog.close();
- for(const panel of ['overview','list','prices']){
+ for(const panel of ['overview','list','prices','cards']){
    $(panel+'View').hidden=panel!==view;
    const tab=$(panel+'Tab');
    if(panel===view)tab.setAttribute('aria-current','page');
    else tab.removeAttribute('aria-current');
  }
+ window.dispatchEvent(new Event('wallet-view'));
  $('overviewTools').hidden=view!=='overview';
  if(view==='list')schedulePreview();
  if(view==='prices'){
@@ -946,7 +947,7 @@ $('newListForm').onsubmit=async event=>{
    if(button.disabled)return;
    button.disabled=true;
    try{
-     const {createWithMember}=await import('./shared-lists.js?v=0.29');
+     const {createWithMember}=await import('./shared-lists.js?v=0.33');
      await createWithMember(name,email);
      form.reset();$('shareNewList').open=false;$('createList').open=false;
    }catch(error){$('newListStatus').textContent=error.message;}
@@ -1167,7 +1168,7 @@ async function loadManualPrices(){
  if(manualRequest?.signature===signature && Date.now()<manualRequest.expires)return;
  const request={signature,expires:Infinity};manualRequest=request;
  try{
-   const db=await (await import('./shared-lists.js?v=0.29')).connect();
+   const db=await (await import('./shared-lists.js?v=0.33')).connect();
    const prices=[];
    for(let i=0;i<names.length;i+=100){
      const {data,error}=await db.rpc('list_manual_prices',{names:names.slice(i,i+100)});
@@ -1375,7 +1376,7 @@ async function recognizeReceipt(file,store){
  finally{await worker.terminate()}
 }
 async function recognizeReceiptWithAI(file,store){
- const {connect}=await import('./shared-lists.js?v=0.29');
+ const {connect}=await import('./shared-lists.js?v=0.33');
  const client=await connect();
  const {data:{session},error}=await client.auth.getSession();
  if(error||!session)throw new Error('Za branje z AI se prijavi v razdelku Moj račun.');
@@ -1511,7 +1512,7 @@ function initReceiptImport(){
      const save=$('receiptForm').querySelector('button[type=submit]');
      save.disabled=true;
      try{
-       const {syncPrices}=await import('./price-notebook.js?v=0.29');
+       const {syncPrices}=await import('./price-notebook.js?v=0.33');
        if(await syncPrices(entries)){
          receiptMessage='Shranjeno v skupni cenik trgovca: '+entries.length+'.';
          manualRequest=null;void loadManualPrices();
@@ -1602,6 +1603,7 @@ function switchProfile(id){
  localStorage.setItem(activeProfileKey,JSON.stringify(id));
  sharedEditor=null;editorRevision++;
  activeProfile=id;
+ window.dispatchEvent(new Event("wallet-view"));
  listState=loadListState();
  items=activeList().items;
  choices=readProfile(choicesKey,{});
@@ -1663,7 +1665,7 @@ function initProfiles(){
    const submit=event.currentTarget.querySelector('button');
    submit.disabled=true;
    try{
-     const {syncPrices,submitProposal}=await import('./price-notebook.js?v=0.29');
+     const {syncPrices,submitProposal}=await import('./price-notebook.js?v=0.33');
      if(priceAdmin){
        savePrices([row],false);
        if(!await syncPrices([row]))throw Error('Za objavo se prijavi.');

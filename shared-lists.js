@@ -52,6 +52,7 @@ async function syncAccount(user) {
   if (account?.id === user?.id && account) return;
   if(sharedEditor)selectEditor(null,activeList().items);
   account = user;
+  window.dispatchEvent(new CustomEvent('wallet-account',{detail:user?.id||null}));
   priceAdmin=false;
   byId('adminBadge').hidden=true;
   byId('searchInbox').open=false;
@@ -111,7 +112,7 @@ async function refreshAdmin(id){
     render();
     const rows=localNotebookPrices();
     if(rows.length){
-      const {syncPrices}=await import('./price-notebook.js?v=0.29');
+      const {syncPrices}=await import('./price-notebook.js?v=0.33');
       if(account?.id!==id)return;
       if(await syncPrices(rows)){
         manualRequest=null;

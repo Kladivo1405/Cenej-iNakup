@@ -57,7 +57,7 @@ input::placeholder{color:#a4b0a6}
 .store-tile{background:#19211c;color:#edf5ee}
 .store-tile:hover,.store-tile[aria-expanded="true"]{background:#263a2a}
 .store-tile:focus-visible{outline-color:var(--green)}
-.app-nav{position:fixed;top:auto;bottom:0;left:50%;transform:translateX(-50%);width:min(100%,820px);grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;margin:0;padding:7px 9px calc(7px + env(safe-area-inset-bottom));background:#1a231d;border-radius:18px 18px 0 0;z-index:3}
+.app-nav{position:fixed;top:auto;bottom:0;left:50%;transform:translateX(-50%);width:min(100%,820px);grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;margin:0;padding:7px 9px calc(7px + env(safe-area-inset-bottom));background:#1a231d;border-radius:18px 18px 0 0;z-index:3}
 .app-nav a{color:#cfdbd0;min-height:49px}
 .app-nav a[aria-current]{background:#304c32;color:#c7ff9f}
 .list-page-heading{display:flex;justify-content:space-between;align-items:center;gap:10px;margin:4px 0 15px}
@@ -117,11 +117,17 @@ input::placeholder{color:#a4b0a6}
 @media(min-width:600px){.offer-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media(max-width:430px){.app-nav a{font-size:14px;gap:4px}}
 #listWinner{margin-bottom:12px;text-align:left} #listWinner img{width:32px;height:32px;object-fit:contain;vertical-align:middle;margin-right:8px} [hidden]{display:none!important}
+#walletCode{display:block;width:100%;max-height:58vh;object-fit:contain;background:white;image-rendering:pixelated}
+#walletDialog{width:min(96vw,540px)}
+#walletChoices button{display:block;margin:6px 0}
+#walletStores img{width:52px;height:42px;object-fit:contain}
+#walletStores button{display:grid;justify-items:center;gap:4px}
 </style></head><body><header><div><h1 class="brand-mark">Listk</h1></div></header><main>
 <nav class="app-nav" aria-label="Pogledi aplikacije">
  <a href="#seznami" id="overviewTab" aria-current="page">Seznami</a>
  <a href="#listek" id="listTab">Listek <span id="listCount" hidden></span></a>
  <a href="#cene" id="pricesTab">Cene</a>
+ <a href="#kartice" id="cardsTab">Kartice</a>
 </nav>
 <section id="overviewView" aria-labelledby="overviewHeading">
  <section class="card" aria-labelledby="accountHeading"><h2 id="accountHeading">Moj račun</h2>
@@ -204,6 +210,18 @@ input::placeholder{color:#a4b0a6}
 <button id="notebookSync" class="soft" type="button">Prenesi cene iz te naprave v moj račun</button>
 <p id="notebookSyncStatus" class="status" role="status"></p></details>
 <details class="card" id="connectionSettings"><summary>Povezava s Supabase</summary><p class="muted">Če si povezavo že shranil v prejšnji različici, ostane shranjena v istem brskalniku. Uporabi samo publishable/anon ključ, nikoli secret ali service_role ključa.</p><div class="config"><input id="sburl" placeholder="https://projekt.supabase.co" aria-label="Supabase URL"><input id="sbkey" placeholder="Publishable / anon key" aria-label="Supabase ključ"><button class="soft" id="save">Shrani</button></div><p class="status" id="configState"></p><details><summary>Stanje virov</summary><div class="source" id="sources">Še ni iskanja.</div></details></details></div>
+<section id="cardsView" aria-labelledby="cardsHeading" hidden>
+ <h2 id="cardsHeading" tabindex="-1">Moje kartice</h2>
+ <p>Izberi trgovca. S fotografije ali posnetka zaslona se na tej napravi shrani samo koda.</p>
+ <div id="walletStores" class="store-navigation"></div>
+ <dialog id="walletDialog" class="offer-dialog" aria-labelledby="walletName">
+ <div class="row"><h2 id="walletName"></h2><button type="button" class="light" id="walletClose">Zapri</button></div>
+ <canvas id="walletCode" role="img" aria-label="Koda kartice za skeniranje" hidden></canvas>
+ <p id="walletStatus" role="status"></p><div id="walletChoices"></div>
+ <input type="file" id="walletFile" accept="image/*" hidden>
+ <button type="button" class="primary" id="walletImport">Dodaj sliko kartice</button>
+ <button type="button" class="light" id="walletRemove" hidden>Odstrani kartico</button>
+ </dialog></section>
 <section id="pricesView" aria-labelledby="pricesHeading" hidden>
  <div class="card price-overview">
   <div class="list-page-heading"><h2 id="pricesHeading" tabindex="-1">Pregled cen</h2><a href="#listek">← Listek</a></div>
@@ -234,4 +252,4 @@ input::placeholder{color:#a4b0a6}
  <div class="picker-controls"><label>Razvrsti <select id="offerSort"><option value="promotion">Najprej akcije</option><option value="unit">Cena na enoto</option><option value="price">Cena pakiranja</option></select></label><button id="offerReset" type="button" class="light">Samodejna izbira</button></div></div>
  <div id="offerGroups"></div>
 </dialog>
-</main><script src="./vendor/supabase/supabase.js"></script><script src="./leaflet-kw49.js"></script><script src="./supabase/functions/search-prices/product-aliases.js?v=3"></script><script src="./app.js?v=0.32"></script><script type="module" src="./shared-lists.js?v=0.29"></script><script type="module" src="./price-notebook.js?v=0.29"></script></body></html>
+</main><script src="./vendor/supabase/supabase.js"></script><script src="./leaflet-kw49.js"></script><script src="./supabase/functions/search-prices/product-aliases.js?v=3"></script><script src="./app.js?v=0.33"></script><script src="./wallet.js"></script><script type="module" src="./shared-lists.js?v=0.33"></script><script type="module" src="./price-notebook.js?v=0.33"></script></body></html>
