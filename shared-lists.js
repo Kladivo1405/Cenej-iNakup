@@ -99,7 +99,13 @@ async function syncAccount(user) {
         status('Pridružil si se skupnemu listku.');
       } catch (error) { status(error.message); }
     }
+    const editorAtLogin=editorRevision;
     await refreshLists();
+    if(account?.id===user.id&&editorRevision===editorAtLogin){
+      const remembered=readProfile('lastSharedList:'+user.id,null);
+      const list=lists.find(row=>row.id===remembered);
+      if(list)await enterEditor(list,false);
+    }
   } catch (error) { status(error.message); }
 }
 
@@ -200,7 +206,7 @@ function loadRows(id){
     .eq('list_id',id).order('created_at').order('id'));
 }
 
-async function enterEditor(list){
+async function enterEditor(list,navigate=true){
   if(!account || !list)return;
   const user=account.id, start=editorRevision;
   const rows=await loadRows(list.id);
@@ -251,7 +257,8 @@ async function enterEditor(list){
   }
   const editor={id:list.id,name:list.name,owner:list.owner_id===user,change,reload};
   selectEditor(editor,rows);
-  location.hash='listek';
+  writeProfile('lastSharedList:'+user,list.id);
+  if(navigate)location.hash='listek';
   await openList(list.id);
 }
 
