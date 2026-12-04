@@ -50,9 +50,33 @@ globalThis.listkAliases = (() => {
     return canonical(fold(text).replace(/[^a-z0-9]+/g,' ').trim())
       .replace(/\b(?:paradi|paradiznikov|paradiznikov[aio]) ketchup\b/g,'ketchup');
   }
+  // A general list item can match a more specific receipt label. Keep the
+  // original label for display and keep specific variants distinct.
+  const receiptFamilies = [
+    [['papirnate brisače'], ['kuhinjske brisače']],
+    [['paradižnik'], ['češnjev parad.', 'češnjev paradižnik']],
+    [['žvečilni gumi', 'žvečilni gumiji'], ['Orbit Spear.', 'Orbit Spearmint']],
+    [['salama', 'poli salama', 'narezek poli'], ['Poli narezek']],
+    [['jajca'], ['jajca izpod kamniški']],
+    [['banane'], ['bio banane']],
+    [['džem'], ['bio ekstra džem']],
+    [['solata'], ['solata kristalka']],
+    [['losos', 'file lososa'], ['sveži file lososa']],
+    [['štručka'], ['pšenična štručka']],
+    [['pivo', 'svetlo pivo'], ['svetlo pivo Laško']],
+    [['smetana za kuhanje'], ['smetana za kuh.']]
+  ];
+  const receiptVariants = new Map();
+  for(const [queries,labels] of receiptFamilies){
+    for(const query of queries)receiptVariants.set(receiptKey(query),labels);
+  }
+  // Also recognize fully spelled versions of abbreviated receipt labels.
+  for(const [query,label] of [['češnjev paradižnik','češnjev parad.'],['Orbit Spearmint','Orbit Spear.']]){
+    receiptVariants.set(receiptKey(query),[label]);
+  }
   function receiptSpellings(text) {
     const key=receiptKey(text);
-    const names=spellings(key);
+    const names=[...spellings(key),...(receiptVariants.get(key)||[])];
     if(key.split(' ').includes('sadnakasa'))return [text,...names,...pouchReceipts.keys()];
     if (!/\bketchup\b/.test(key)) return [text,...names];
     return [text,...names,...names.flatMap(name=>
@@ -60,7 +84,7 @@ globalThis.listkAliases = (() => {
   }
   function receiptMatches(query,name) {
     const wanted=receiptKey(query),actual=receiptKey(name);
-    if(wanted===actual)return true;
+    if(wanted===actual||receiptVariants.get(wanted)?.some(label=>receiptKey(label)===actual))return true;
     if(wanted==='gres')return actual.startsWith('gres ');
     const tokens=wanted.split(' ');
     const words=actual.split(' ');
