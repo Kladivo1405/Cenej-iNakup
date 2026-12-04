@@ -61,6 +61,7 @@ globalThis.listkAliases = (() => {
   function receiptMatches(query,name) {
     const wanted=receiptKey(query),actual=receiptKey(name);
     if(wanted===actual)return true;
+    if(wanted==='gres')return actual.startsWith('gres ');
     const tokens=wanted.split(' ');
     const words=actual.split(' ');
     return tokens.includes('sadnakasa') && tokens.filter(word=>word!=='s'&&word!=='z').every(word=>words.includes(word));
