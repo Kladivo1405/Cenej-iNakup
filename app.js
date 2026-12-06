@@ -650,7 +650,10 @@ function add(){const name=$('newItem').value.trim();if(!name)return;
    return;
  }
  const existing=items.find(item=>choiceKey(item,'')===choiceKey({name},''));
- if(existing){existing.qty++;existing.bought=false;}
+ if(existing){
+   existing.qty=existing.bought?1:existing.qty+1;
+   existing.bought=false;
+ }
  else items.push({id:(crypto.randomUUID?crypto.randomUUID():String(Date.now()+Math.random())),name,qty:1});
  rememberProduct(name);$('newItem').value='';renderSuggestions();persist();render()}
 function modify(id,delta){if(sharedEditor)return editShared('quantity',{id,delta});items=items.map(i=>i.id===id?{...i,qty:Math.max(1,i.qty+delta)}:i);persist();render()}
