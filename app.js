@@ -762,7 +762,7 @@ function couponChoices(coupon,rows,complete){
  const threshold=Math.round(coupon.minimum*100);
  if(coupon.kind==='item'){
    return rowsEligible.filter(({offer,cents})=>
-     !offerPromotion(offer)&&!offer.lastKnown&&(!threshold||(complete&&eligible-cents>threshold))
+     !offerPromotion(offer)&&(!offer.lastKnown||(storeOf(offer)==='Spar'&&!offer.promotion))&&(!threshold||(complete&&eligible-cents>threshold))
    ).map(row=>({...row,saving:Math.round(row.cents*coupon.rate)}));
  }
  if(!complete||eligible<=threshold)return [];
@@ -814,7 +814,10 @@ function renderCoupon(result,card){
      select.id='coupon-'+coupon.id;
      select.setAttribute('aria-label','Izberi izdelek za kupon '+store);
      select.add(new Option('Brez kupona',''));
-     for(const option of options)select.add(new Option(offerPresentation(option.offer).title+' · '+money(option.saving/100),option.item.id));
+     for(const option of options){
+       const label=option.offer.lastKnown?' · Ocenjeni prihranek po zadnji znani ceni: ':' · ';
+       select.add(new Option(offerPresentation(option.offer).title+label+money(option.saving/100),option.item.id));
+     }
      if(chosen&&discount)select.value=current.itemId;
      select.onchange=()=>{
        const option=options.find(({item})=>item.id===select.value);
