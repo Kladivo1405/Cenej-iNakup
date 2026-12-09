@@ -16,6 +16,18 @@ const spending=(()=>{
   const groupFor=name=>rules.find(([,pattern])=>pattern.test(normalize(name)))?.[0]||'Drugo';
   const num=value=>String(value??'').trim()===''?NaN:Number(String(value).replace(',','.'));
   function field(row,label,el){const box=document.createElement('label');box.append(label+' ',el);row.append(box);return el;}
+  function analyticsName(name){
+    const cleaned=name.replace(/^(?:(?:SB|S[- ]Budget|SPAR)\s+)+/i,'')
+      .replace(/[\s,;/-]+(?:\d+\s*[x×]\s*)?\d+(?:[.,]\d+)?\s*(?:kg|g|ml|cl|dl|l|kos)\.?\s*$/i,'').trim()||name;
+    const key=listkAliases.receiptKey(cleaned);
+    if(/^kaj[zs]eric[ae]$/.test(key))return 'Kajzerica';
+    if(/\bfrutek\b/.test(key)&&/\b(?:kasa|kasica|sadnakasa)\b/.test(key))return 'Frutek kaša';
+    if(/^sadnakasa(?: |$)/.test(key))return 'Sadna kaša';
+    return cleaned;
+  }
+  function analyticsKey(name){
+    return listkAliases.receiptKey(analyticsName(name)).split(/\s+/).sort().join(' ');
+  }
   function reviewRow(row,data){
     const controls=document.createElement('details');controls.className='sp-controls';
     const title=document.createElement('summary');title.textContent='Podatki za analitiko';controls.append(title);
@@ -29,6 +41,11 @@ const spending=(()=>{
     paid.inputMode='decimal';paid.className='sp-line-paid';paid.value=data.linePaid??data.receiptValues?.[3]??'';
     const group=field(controls,'Skupina izdelka',document.createElement('select'));group.className='sp-group';
     group.add(new Option('Samodejno',''));categories.forEach(c=>group.add(new Option(c,c)));
+    const family=field(controls,'Skupni naziv za statistiko',document.createElement('input'));
+    family.className='sp-family';family.maxLength=80;
+    family.value=analyticsName(data.productFamily||data.name||'');
+    const original=row.querySelectorAll('input')[1];
+    original.addEventListener('input',()=>{family.value=analyticsName(original.value);});
     if(data.name&&paid.value==='')controls.open=true;
     row.append(controls);
   }
@@ -54,7 +71,7 @@ const spending=(()=>{
       if(!name||!Number.isFinite(paid)||paid<0||rawQty.trim()&&(!Number.isFinite(qty)||qty<=0||unit==='kos'&&!Number.isInteger(qty))){
         row.querySelector('details').open=true;throw Error('Preveri naziv, količino in plačani znesek postavke za analitiko.');
       }
-      lines.push({name,qty:Number.isFinite(qty)?qty:null,unit,cents:Math.round(paid*100),category:row.querySelector('.sp-group').value||groupFor(name)});
+      lines.push({name,productFamily:row.querySelector('.sp-family').value.trim(),qty:Number.isFinite(qty)?qty:null,unit,cents:Math.round(paid*100),category:row.querySelector('.sp-group').value||groupFor(name)});
     }
     const total=num(totalText),hasTotal=totalText.trim()!=='';
     if(hasTotal&&(!Number.isFinite(total)||total<0))throw Error('Preveri končni znesek računa.');
@@ -147,8 +164,17 @@ const spending=(()=>{
     const balance=total-lines.reduce((sum,r)=>sum+r.cents,0);
     bars('spGroups',categories,eur);
     if(balance){const note=document.createElement('p');note.textContent='Razlika do končnega zneska (npr. popust na račun ali manjkajoča postavka): '+eur(balance);$('spGroups').append(note);}
-    const productKey=r=>listkAliases.receiptKey(r.name);
-    const labels=new Map(lines.map(r=>[productKey(r),r.name]));
+    const knownFamilies=new Map();
+    for(const receipt of records){
+      for(const row of receipt.lines){
+        if(!row.productFamily)continue;
+        const key=analyticsKey(row.name);
+        if(!knownFamilies.has(key))knownFamilies.set(key,row.productFamily);
+      }
+    }
+    const label=row=>analyticsName(row.productFamily||knownFamilies.get(analyticsKey(row.name))||row.name);
+    const productKey=row=>analyticsKey(label(row));
+    const labels=new Map(lines.map(row=>[productKey(row),label(row)]));
     const ranked=(rows,value)=>aggregate(rows,productKey,value).slice(0,10).map(([k,v])=>[labels.get(k),v]);
     bars('spProducts',ranked(lines,r=>r.cents),eur);
     const unit=$('spUnit').value;
