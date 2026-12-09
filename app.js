@@ -243,7 +243,7 @@ function favouriteId(store,offer){
 }
 function isFavourite(store,offer){return favourites.has(favouriteId(store,offer));}
 function renderOfferPicker(item,store,line,rows){
- if(!rows.length&&!savedPick(item,store))return;
+ if(!rows.length&&!savedPick(item,store)&&!(store==='Spar'&&sparCoffeePaging.has(offers[item.id])))return;
  const starred=rows.filter(offer=>isFavourite(store,offer));
  if(starred.length){
    const section=document.createElement('section'), heading=document.createElement('h4'),grid=document.createElement('div');
@@ -309,6 +309,38 @@ function openOfferPicker(item,store,rows,origin){
      output.append(section);
    }
  };
+ const batch=offers[item.id], paging=store==='Spar'&&sparCoffeePaging.get(batch);
+ const more=$('sparCoffeeMore');
+ more.hidden=!paging||paging.page>=paging.pages;
+ more.disabled=false;
+ more.onclick=async()=>{
+   more.disabled=true;
+   const active=()=>offerDialog.open&&offerOrigin===origin&&offers[item.id]===batch;
+   const url=localStorage.getItem('cn_sb_url'),key=localStorage.getItem('cn_sb_key');
+   try{
+     while(active()&&paging.page<paging.pages){
+       const page=paging.page+1;
+       more.textContent='Nalagam stran '+page+' od '+paging.pages+' …';
+       const response=await fetch(url+'/functions/v1/search-prices',{method:'POST',
+         headers:{'Content-Type':'application/json',apikey:key,Authorization:'Bearer '+key},
+         body:JSON.stringify({action:'spar-coffee-page',page}),signal:AbortSignal.timeout(25000)});
+       if(!response.ok)throw Error();
+       const data=await response.json();
+       if(!active())return;
+       if(data.page!==page||!Array.isArray(data.offers)||!Number.isInteger(data.pages))throw Error();
+       const seen=new Set(batch.map(o=>o.url));
+       for(const offer of data.offers)if(offer.store==='Spar'&&!seen.has(offer.url)){batch.push(offer);seen.add(offer.url);}
+       paging.page=page;paging.pages=data.pages;
+     }
+   }catch{if(active())$('offerError').textContent='Prenos se je prekinil. Že naložene kave ostanejo na voljo.';}
+   finally{
+     if(active()){
+       rows=offerRows(item,store);refresh();render();
+       more.disabled=false;more.hidden=paging.page>=paging.pages;more.textContent='Naloži preostale Sparove kave';
+     }
+   }
+ };
+ more.textContent='Naloži preostale Sparove kave';
  sort.onchange=refresh;
  $('offerError').textContent='';
  $('offerReset').disabled=false;
@@ -1259,8 +1291,10 @@ async function fetchItemPrice(url,key,item,reportMiss=false){
      if(!response.ok)throw Error('HTTP '+response.status);
  return response.json();
 }
+const sparCoffeePaging=new WeakMap();
 function applyItemOffers(item,data){
  offers[item.id]=Array.isArray(data.offers)?data.offers:[];
+ if(data.sparCoffeePages>1)sparCoffeePaging.set(offers[item.id],{page:1,pages:data.sparCoffeePages});
      alternatives[item.id]=Array.isArray(data.alternatives)?data.alternatives:[];
      upcoming[item.id]=Array.isArray(data.upcoming)?data.upcoming:[];
      sourcesByItem[item.id]=data.sources||{};
