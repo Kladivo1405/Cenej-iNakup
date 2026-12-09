@@ -100,7 +100,21 @@ function archiveRows(item,store){
  return [...publicPrices.filter(row=>names.some(name=>listkAliases.receiptMatches(name,row.name))&&isComparable(item,row)),...(retailerArchive.get(item.name)||[])].filter(row=>storeOf(row)===store);
 }
 const leafletMatches = new Map();
+const sparPlusCoffee={
+ store:'Spar',name:'Barcaffè Classic, mleta pražena kava · SPAR plus',brand:'Barcaffè',unit:'335 g',
+ price:5.99,regular_price:7.19,discount_percent:16,price_valid_from:'2026-12-09',price_valid_until:'2026-12-15',
+ price_status:'current',promotion:true,member_price:true,eligible_for_basket:false,promotion_note:'S kartico SPAR plus'
+};
+function sparPlusOffers(item,today){
+ const offer=sparPlusCoffee;
+ if(today<offer.price_valid_from||today>offer.price_valid_until||!isComparable(item,offer))return [];
+ const query=normalize(item.name).replace(/\b\d+(?:[.,]\d+)?\s*(?:kg|g)\b/g,'').trim();
+ const words=query.split(/\s+/).filter(Boolean);
+ const title=normalize(offer.name).replace(/[^a-z0-9 ]/g,' ').split(/\s+/);
+ return words.some(w=>w==='kava'||w==='barcaffe')&&words.every(w=>title.includes(w))?[offer]:[];
+}
 function printedOffers(item,store){
+ if(store==='Spar')return sparPlusOffers(item,couponDay.format(new Date()));
  if(store!=='Lidl')return [];
  const query=productSearchKey(item.name),today=couponDay.format(new Date());
  const key=today+'|'+query;
@@ -244,6 +258,12 @@ function favouriteId(store,offer){
 function isFavourite(store,offer){return favourites.has(favouriteId(store,offer));}
 function renderOfferPicker(item,store,line,rows){
  if(!rows.length&&!savedPick(item,store)&&!(store==='Spar'&&sparCoffeePaging.has(offers[item.id])))return;
+ const member=rows.find(o=>o.member_price);
+ if(member){
+   const note=document.createElement('p');note.className='offer-badge';
+   note.textContent=member.brand+' Classic · '+member.unit+' · '+money(member.price)+' s kartico SPAR plus';
+   line.append(note);
+ }
  const starred=rows.filter(offer=>isFavourite(store,offer));
  if(starred.length){
    const section=document.createElement('section'), heading=document.createElement('h4'),grid=document.createElement('div');
@@ -425,7 +445,7 @@ function productCard(item,store,offer,current,refresh){
  if(activePromo){
    const promo=document.createElement('small');
    promo.className='offer-badge';
-   const discount=discountLabel(offer.lidl_discount_percent);
+   const discount=discountLabel(offer.discount_percent??offer.lidl_discount_percent);
    promo.textContent=offer.minimum_quantity?'Akcija ob nakupu '+offer.minimum_quantity+' ali več':discount?'Akcija '+discount:'V akciji';
    if(discount&&offer.regular_price)promo.textContent+=' · Prej '+money(offer.regular_price);
    info.append(promo);
@@ -466,7 +486,7 @@ function productCard(item,store,offer,current,refresh){
    const button=document.createElement('button');
    button.type='button';
    button.className=active?'light product-pick':'primary product-pick';
-   button.textContent=active?'Izbrano':sharedEditor?(useLidlPlus?'Skupaj izberi Lidl Plus':'Izberi za skupni listek'):useLidlPlus?'Izberi ceno Lidl Plus':effective?.price_status==='unverified'?'Izberi informativno':'Izberi';
+   button.textContent=active?'Izbrano':offer.member_price?'Izberi s kartico SPAR plus':sharedEditor?(useLidlPlus?'Skupaj izberi Lidl Plus':'Izberi za skupni listek'):useLidlPlus?'Izberi ceno Lidl Plus':effective?.price_status==='unverified'?'Izberi informativno':'Izberi';
    button.disabled=active||(useLidlPlus?!offerForQuantity(offer,item,true):!effective);
    button.setAttribute('aria-label',button.textContent+': '+name);
    button.onclick=async()=>{
@@ -622,6 +642,7 @@ function priceFromSavedPick(pick,item){
  const meetsMinimum=!pick.minimum_qty||item.qty>=pick.minimum_qty;
  if(!meetsMinimum&&(pick.plus||!pick.regular_price))return null;
  return {store:pick.store,name:pick.name,brand:pick.brand,unit:pick.unit,price:Number(meetsMinimum?pick.price:pick.regular_price),
+   member_price:pick.store==='Spar'&&pick.name.endsWith('· SPAR plus'),
    sharedPick:Boolean(sharedEditor),lastKnown:true,checked_at:pick.checked_at,price_valid_from:pick.starts,price_valid_until:pick.ends,
    price_status:'unverified',eligible_for_basket:false,lidl_plus_selected:pick.plus,
    lidl_plus:pick.plus?{price:pick.price,from:pick.starts+'T00:00:00',until:pick.ends+'T23:59:59'}:null};
@@ -651,7 +672,7 @@ function selected(item,store){
  const saved=archiveRows(item,store).find(o=>o.lastKnownForBasket&&isComparable(item,o));
  const explicit=(useLidlPlus?offerForQuantity(chosen,item,true):null)||offerForQuantity(chosen,item);
  if(explicit||preferred||exact[0])return explicit||preferred||exact[0];
- const current=available.filter(o=>!o.lastKnown).map(o=>offerForQuantity(o,item)).filter(Boolean);
+ const current=available.filter(o=>!o.lastKnown&&!o.member_price).map(o=>offerForQuantity(o,item)).filter(Boolean);
  const today=couponDay.format(new Date());
  function priority(offer){
    const future=(offer.available_from||offer.price_valid_from||'').slice(0,10)>today;
@@ -736,7 +757,7 @@ function couponAllowed(offer){
 function couponChoices(coupon,rows,complete){
  const today=couponDay.format(new Date());
  if(rows.some(({offer})=>(offer.available_from||offer.price_valid_from||'').slice(0,10)>today))return [];
- const rowsEligible=rows.filter(({offer})=>couponAllowed(offer)&&(offer.available_from||offer.price_valid_from||'').slice(0,10)<=today&&!offer.lidl_plus_selected);
+ const rowsEligible=rows.filter(({offer})=>!offer.member_price&&couponAllowed(offer)&&(offer.available_from||offer.price_valid_from||'').slice(0,10)<=today&&!offer.lidl_plus_selected);
  const eligible=rowsEligible.reduce((total,row)=>total+row.cents*row.item.qty,0);
  const threshold=Math.round(coupon.minimum*100);
  if(coupon.kind==='item'){
