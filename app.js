@@ -643,7 +643,7 @@ function priceFromSavedPick(pick,item){
  if(!meetsMinimum&&(pick.plus||!pick.regular_price))return null;
  return {store:pick.store,name:pick.name,brand:pick.brand,unit:pick.unit,price:Number(meetsMinimum?pick.price:pick.regular_price),
    member_price:pick.store==='Spar'&&pick.name.endsWith('· SPAR plus'),
-   sharedPick:Boolean(sharedEditor),lastKnown:true,checked_at:pick.checked_at,price_valid_from:pick.starts,price_valid_until:pick.ends,
+   promotion:Boolean(meetsMinimum&&(pick.regular_price>pick.price||pick.minimum_qty)),sharedPick:Boolean(sharedEditor),lastKnown:true,checked_at:pick.checked_at,price_valid_from:pick.starts,price_valid_until:pick.ends,
    price_status:'unverified',eligible_for_basket:false,lidl_plus_selected:pick.plus,
    lidl_plus:pick.plus?{price:pick.price,from:pick.starts+'T00:00:00',until:pick.ends+'T23:59:59'}:null};
 }
@@ -751,23 +751,51 @@ function couponLabel(coupon){
  if(coupon.kind==='credit')return Math.round(coupon.rate*100)+'–'+Math.round((coupon.maximumRate||coupon.rate)*100)+' % vračila kot D*NAR';
  return Math.round(coupon.rate*100)+' % na nakup';
 }
-function couponAllowed(offer){
- return !/\b(cigaret\w*|toba[kc]\w*|vinjet\w*|casopis\w*|revij\w*|dariln\w* kartic\w*|povratn\w* embalaz\w*|zacetn\w* formul\w*)\b/.test(normalize(nameOf(offer)));
+function couponAllowed(coupon,offer){
+ const name=normalize([nameOf(offer),brandOf(offer),offer.unit,typeof offer.category==='string'?offer.category:''].join(' '));
+ const common=/\b(cigaret\w*|toba[kc]\w*|casopis\w*|revij\w*|dariln\w* (kartic|bon)\w*|povratn\w* embalaz\w*|zacetn\w* formul\w*|sim kartic\w*|zvezdar|select ?box)\b/;
+ if(common.test(name))return false;
+ const sugar25=/\bsladkor\b/.test(name)&&/\b25\s*kg\b/.test(name);
+ const ham=/\bprsut\w*\b/.test(name)&&/\bs kostjo\b/.test(name);
+ const mobileTopUp=/\b(polnit\w*|vrednostnic\w*)\b/.test(name)&&/\b(mobil\w*|telefon\w*)\b/.test(name);
+ if(mobileTopUp&&coupon.id!=='mercator-item'&&coupon.id!=='mercator-basket')return false;
+ const book=/\b(knjiga|knjige)\b/.test(name);
+ const wine=/\b(vino|vina|penina|peneca vina?|prosecco|chardonnay|rebula|merlot|cabernet|rizling|spumante|cvicek|teran)\b/.test(name);
+ const spirits=/\b(zganje|zgana pijaca|zgane pijace|vodka|whisk\w*|gin|rum|liker|konjak|tequila|tekila|schnapps|brandy)\b/.test(name);
+ const beer=/\b(pivo|piva|radler|lager|ipa)\b/.test(name);
+ switch(coupon.id){
+ case 'spar-item':
+   if(wine||spirits||/\b(koktejl\w*|cocktail|racka|raca|gos|gosi|briketi za ogrevanje|noro znizanje|vec je ceneje|znizani favoriti|gratis)\b/.test(name)||ham)return false;
+   if(beer&&!/\b(plocevink\w*|nepovratn\w*)\b/.test(name))return false;
+   // The basket coupon has a shorter exclusion list and accepts promotional prices.
+ case 'spar-basket':
+   return !sugar25&&!/\b(tchibo|paysafe\w*|vinjet\w*|susi|sushi|urbana|egmont|selectbox|supercard|sreck\w*|peleti za ogrevanje|zascitn\w* mask\w*|izenacena despar cena|tocke zvestobe|slicice za album\w*)\b/.test(name)&&!(book&&/\blotus\b/.test(name))&&!(/sodastream/.test(name)&&/polnit/.test(name))&&!(/postrezn\w* svinj/.test(name)&&/\beu\b/.test(name));
+ case 'mercator-item':
+   if(((wine||spirits)&&/\bkarton\w*\b/.test(name))||/\b(gratis|vec se splaca|nasa izbira|pika akcija|posebna ponudba|odprodaja|znizano)\b/.test(name))return false;
+ case 'mercator-basket':
+   return !sugar25&&!ham&&!/\b(vinjet\w*|sreck\w*|vozovnic\w*|vstopnic\w*|postn\w* vrednotnic\w*|solsk\w* vadnic\w*|pobarvank\w*|atlas\w*|playstation|rolljet|select card|plinsk\w* jeklenk\w*|pnevmatik\w*|program zvestobe|vinotoc\w*|selectbox)\b/.test(name)&&brandOf(offer).toLowerCase()!=='apple'&&!(/samsung/.test(name)&&/telefon/.test(name));
+ case 'tus-item':
+   if((/promocijsk\w* pakiranje/.test(name)&&/mleko/.test(name))||wine||spirits||sugar25||/\b(iskra|mojih 10|bum|trajno znizano)\b/.test(name))return false;
+   if(beer&&/\b(steklenic\w*|sod\w*|promocijsk\w*)\b/.test(name))return false;
+ case 'tus-credit':
+   return !book&&!/\b(za kratek cas|super cena|odprodaja|plinsk\w* jeklenk\w*|poloznic\w*|vrednostnic\w*)\b/.test(name)&&!(coupon.kind==='credit'&&/\bpelet\w*\b/.test(name));
+ default:return false;
+ }
 }
 function couponChoices(coupon,rows,complete){
  const today=couponDay.format(new Date());
  if(rows.some(({offer})=>(offer.available_from||offer.price_valid_from||'').slice(0,10)>today))return [];
- const rowsEligible=rows.filter(({offer})=>!offer.member_price&&couponAllowed(offer)&&(offer.available_from||offer.price_valid_from||'').slice(0,10)<=today&&!offer.lidl_plus_selected);
+ const rowsEligible=rows.filter(({offer})=>(coupon.kind==='basket'||!offer.member_price)&&couponAllowed(coupon,offer)&&(offer.available_from||offer.price_valid_from||'').slice(0,10)<=today&&!offer.lidl_plus_selected);
  const eligible=rowsEligible.reduce((total,row)=>total+row.cents*row.item.qty,0);
  const threshold=Math.round(coupon.minimum*100);
  if(coupon.kind==='item'){
    return rowsEligible.filter(({offer,cents})=>
-     !offerPromotion(offer)&&(!offer.lastKnown||(storeOf(offer)==='Spar'&&!offer.promotion))&&(!threshold||(complete&&eligible-cents>threshold))
+     !offer.promotion&&!offerPromotion(offer)&&(!offer.lastKnown||storeOf(offer)==='Spar')&&(!threshold||(complete&&eligible-cents>threshold))
    ).map(row=>({...row,saving:Math.round(row.cents*coupon.rate)}));
  }
  if(!complete||eligible<=threshold)return [];
- if(coupon.kind==='credit')return [{saving:0}];
- return [{saving:Math.round(eligible*coupon.rate)}];
+ if(coupon.kind==='credit')return rowsEligible.some(({offer})=>!offer.promotion&&!offer.member_price)?[{saving:0}]:[];
+ return [{saving:Math.round((coupon.id==='spar-basket'?Math.min(50000,eligible):eligible)*coupon.rate)}];
 }
 function couponStatus(coupon,result){
  const options=couponChoices(coupon,result.rows,!result.missing.length);
@@ -807,6 +835,19 @@ function renderCoupon(result,card){
    note.className='status';
    note.textContent=couponStatus(coupon,result);
    row.append(title,note);
+   const terms=document.createElement('p');
+   terms.className='status';
+   terms.textContent=({Spar:'Za nakup v poslovalnici s kartico SPAR plus.',Mercator:'Za nakup v poslovalnici s kartico Pika.','Tuš':'Za nakup v poslovalnici s kartico Tuš klub.'})[store]+' Ocena je odvisna tudi od oznak na izdelku in embalaže. Preveri pogoje kupona.';
+   const details={
+     'spar-item':'Kupon se ne sešteva z akcijo. Izključeni so tudi vino in žgane pijače. Pri pivu preveri nepovratno embalažo. Pri svežem postrežnem mesu je meja 5 kg, pri sadju ali zelenjavi 10 kg.',
+     'spar-basket':'Velja tudi za akcijske izdelke. Največji prihranek je 50 €.',
+     'mercator-item':'Kupon se obračuna od redne cene. Izključena so kartonska pakiranja vina in žganih pijač. Za sveže postreženo meso velja meja 10 kg.',
+     'mercator-basket':'Velja tudi za izdelke v akciji.',
+     'tus-item':'Kupon se ne sešteva z drugimi popusti. Izključeni so vino, žgane pijače, promocijska pakiranja piva ter pivo v steklenici ali sodu.',
+     'tus-credit':'Dobropis se obračuna na upravičene izdelke po redni ceni.'
+   };
+   if(details[coupon.id])terms.textContent+=' '+details[coupon.id];
+   row.append(terms);
    const options=couponChoices(coupon,result.rows,!result.missing.length);
    const chosen=current?.day===today&&current.id===coupon.id;
    if(coupon.kind==='item'&&options.length){
