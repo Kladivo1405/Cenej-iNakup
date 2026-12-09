@@ -1007,6 +1007,27 @@ function* sparProducts(html:string):Generator<Record<string,unknown>> {
   }
   if(!chunks.length||(!models&&html.includes("CatalogProductModel")))throw new Error("SPAR: neprepoznan izpis kataloga");
 }
+const sparCoffeeCategories=new Set(["mleta kava kava v zrnu","kava v kapsulah","instant kava in kavovine","kave in kavni pripravki"]);
+async function sparCoffeePage(page:number){
+  const source="https://online.spar.si/search?name=kava&currentPage="+page;
+  const response=await fetchPublic(source);
+  if(!response.ok)throw new Error("Spar HTTP "+response.status);
+  const html=await response.text();
+  const pagination=html.replaceAll('\\"','"').match(/"pagination":\{"page":(\d+),"pages":(\d+)/);
+  if(!pagination||Number(pagination[1])!==page)throw new Error("Spar: strani ni bilo mogoče potrditi");
+  const offers=new Map<string,PriceOffer>();
+  for(const p of sparProducts(html)){
+    const category=Array.isArray(p.categories)&&p.categories.some(c=>sparCoffeeCategories.has(norm(c?.name)));
+    const drink=/\b(?:ledena kava|kavni napitek|napitek s kavo|caffe latte)\b/.test(norm(String(p.name)));
+    if(!category&&!drink)continue;
+    const url="https://online.spar.si/p/"+p.slug;
+    const weight=typeof p.subQty==="number"&&["KG","L"].includes(String(p.subUnit))?p.subQty+" "+String(p.subUnit).toLowerCase():undefined;
+    const offer=makeOffer({store:"Spar",name:p.name,brand:p.brand,price:p.price,weight,
+      image:Array.isArray(p.photosUrl)?p.photosUrl[0]:null,url,source});
+    if(offer)offers.set(url,offer);
+  }
+  return {offers:[...offers.values()],pages:Number(pagination[2]),page};
+}
 function sparProductPaths(html:string,q:string):string[]{
   const paths=new Set<string>();
   const milk=productType(q)==="milk";
@@ -1782,6 +1803,7 @@ async function importHoferCatalogue(token:string){
  const key=Deno.env.get("SUPABASE_ANON_KEY")!;
  let observations=0,stored=0;
  for(let n=1;n<=edition.pages;n+=8){
+  let sparCoffeePages=0;
   const jobs=[];
   for(let start=n;start<n+8&&start<=edition.pages;start+=2){
    jobs.push(fetch(url,{method:"POST",headers:{"Content-Type":"application/json",apikey:key,Authorization:"Bearer "+key},
@@ -1990,6 +2012,10 @@ async function handleSearch(req:Request){
  try{
   if(req.method!=="POST")return new Response(JSON.stringify({error:"POST required"}),{status:405,headers:jsonHeaders});
   const body=await req.json();
+  if(body.action==="spar-coffee-page"){
+    if(!Number.isSafeInteger(body.page)||body.page<1||body.page>100)throw new Error("Neveljavna stran");
+    return new Response(JSON.stringify(await sparCoffeePage(body.page)),{headers:jsonHeaders});
+  }
   if(body.action==="coupons")return await couponResponse();
   if(body.action==="daily-shop")return await catalogueImportResponse(body.token,"Daily",undefined,body.cursor);
   if(body.action==="import-spar-category")return await catalogueImportResponse(body.token,"Spar");
@@ -2036,9 +2062,17 @@ async function handleSearch(req:Request){
     }
     return matches.slice(0,20);
   };
+  let sparCoffeePages=0;
   const jobs=[["Tuš",searchTus],["Eurospin",searchEurospin],["Lidl",(term:string)=>searchSitemap("Lidl",term)],["Hofer",(term:string)=>searchSitemap("Hofer",term)],["Spar",(term:string)=>searchRetailer("Spar",term)],["Mercator",(term:string)=>searchRetailer("Mercator",term)]] as const;
   await Promise.all(jobs.map(async ([store,search])=>{
     try{
+      if(store==="Spar"&&norm(q)==="kava"){
+        const page=await sparCoffeePage(1);
+        sparCoffeePages=page.pages;
+        offers.push(...page.offers);
+        sources.Spar=page.offers.length+" kav s prve strani spletne trgovine";
+        return;
+      }
       if(store==="Mercator"&&breadRoll(q)){
         const pages=await Promise.allSettled(["štručka","štručke"].map(term=>mercatorGrid(term,[],true)));
         const distinct=new Map(pages.flatMap(page=>page.status==="fulfilled"?page.value:[]).map(o=>[o.url,o]));
@@ -2145,7 +2179,7 @@ async function handleSearch(req:Request){
   if(runtime)runtime.waitUntil(record);
   else await record;
   const summary={total:offers.length,eligible:offers.filter(x=>x.eligible_for_basket).length,unverified:offers.filter(x=>x.price_status==="unverified").length,expired:offers.filter(x=>x.price_status==="expired").length};
-  return new Response(JSON.stringify({query:input,offers,alternatives,upcoming,sources,summary,notice:"Brez dokazljive veljavnosti cene ponudba ostane nepotrjena. Pri mleku brez navedene vrste iščemo trajno mleko. Za sveže mleko dodaj sveže."}),{headers:jsonHeaders});
+  return new Response(JSON.stringify({query:input,offers,alternatives,upcoming,sources,summary,sparCoffeePages,notice:"Brez dokazljive veljavnosti cene ponudba ostane nepotrjena. Pri mleku brez navedene vrste iščemo trajno mleko. Za sveže mleko dodaj sveže."}),{headers:jsonHeaders});
  }catch(e){return new Response(JSON.stringify({error:String(e)}),{status:400,headers:jsonHeaders});}
 }
 
