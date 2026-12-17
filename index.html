@@ -123,6 +123,14 @@ input::placeholder{color:#a4b0a6}
 #walletChoices button{display:block;margin:6px 0}
 #walletStores img{width:52px;height:42px;object-fit:contain}
 #walletStores button{display:grid;justify-items:center;gap:4px}
+.sp-toggle{display:flex;align-items:center;gap:8px;margin:10px 0}
+.sp-toggle input{width:20px;height:20px;accent-color:var(--green)}
+.sp-product summary{cursor:pointer;list-style:none;padding:5px 0;overflow-wrap:anywhere}
+.sp-product summary::-webkit-details-marker{display:none}
+.sp-product summary span:before{content:'▸ ';color:var(--green)}
+.sp-product[open] summary span:before{content:'▾ '}
+.sp-entry{border-left:2px solid #435b49;padding:5px 10px;margin-bottom:6px;overflow-wrap:anywhere}
+.sp-entry small{display:block;color:var(--muted)}
 .sp-total{font-size:2.4rem;letter-spacing:-.04em}.sp-line{display:grid;grid-template-columns: minmax(0,1fr) auto;gap:4px 10px;margin:12px 0}.sp-track{grid-column:1/-1;background:#334138;border-radius:4px;height:7px;overflow:hidden}.sp-track i{height:100%;display:block;background:var(--green,#92da73)}#analyticsView h3{margin:8px 0}#analyticsTab{padding:10px;border-radius:12px;text-decoration:none}.sp-controls{margin-top:8px}
 #predictions button{margin:0 6px 6px 0}
 #dealRows{max-height:62vh;overflow:auto;margin-top:14px}
@@ -177,7 +185,7 @@ input::placeholder{color:#a4b0a6}
  <div class="card"><div class="row"><h3>Poraba po mesecih</h3><label>Obdobje <select id="spPeriod"><option value="3">3 meseci</option><option value="6" selected>6 mesecev</option><option value="12">12 mesecev</option></select></label></div><div id="spTrend"></div></div>
  <div class="card"><h3>Poraba po trgovcih</h3><div id="spStores"></div></div>
  <div class="card"><h3>Skupine izdelkov</h3><div id="spGroups"></div></div>
- <div class="card"><h3>Izdelki po znesku</h3><div id="spProducts"></div></div>
+ <div class="card"><h3>Izdelki po znesku</h3><label class="sp-toggle"><input type="checkbox" id="spGrouped" checked> Združi podobne izdelke</label><small class="muted">Velja tudi za količino. Za podrobnosti odpri vrstico.</small><div id="spProducts"></div></div>
  <div class="card"><h3>Izdelki po količini</h3><label>Merilo <select id="spUnit"><option value="kos">Kupljeni kosi</option><option value="kg">Tehtani izdelki (kg)</option></select></label><div id="spQuantities"></div></div>
  <details class="card"><summary>Računi v tem mesecu</summary><div id="spReceipts"></div></details>
  <p class="muted">Osebna poraba je shranjena na tej napravi. Skupni pregled vključuje račune, ki jih člani ob uvozu dodajo istemu listku. Starejši uvozi so hranili cene izdelkov. Za vključitev v porabo znova naloži sliko računa.</p>
@@ -268,4 +276,4 @@ input::placeholder{color:#a4b0a6}
  <div class="picker-controls"><label>Razvrsti <select id="offerSort"><option value="personal">Po mojih izbirah</option><option value="promotion">Najprej akcije</option><option value="unit">Cena na enoto</option><option value="price">Cena pakiranja</option></select></label><button id="offerReset" type="button" class="light">Samodejna izbira</button></div></div>
  <p id="offerError" role="status"></p><button class="soft" type="button" id="sparCoffeeMore" hidden>Naloži preostale Sparove kave</button><div id="offerGroups"></div>
 </dialog>
-</main><script src="./vendor/supabase/supabase.js"></script><script src="./leaflet-kw49.js"></script><script src="./supabase/functions/search-prices/product-aliases.js?v=5"></script><script src="./spending.js?v=7"></script><script src="./insights.js?v=2"></script><script src="./app.js?v=0.46"></script><script src="./wallet.js"></script><script type="module" src="./shared-lists.js?v=0.39"></script><script type="module" src="./price-notebook.js?v=0.39"></script></body></html>
+</main><script src="./vendor/supabase/supabase.js"></script><script src="./leaflet-kw49.js"></script><script src="./supabase/functions/search-prices/product-aliases.js?v=5"></script><script src="./spending-groups.js?v=1"></script><script src="./spending.js?v=8"></script><script src="./insights.js?v=2"></script><script src="./app.js?v=0.46"></script><script src="./wallet.js"></script><script type="module" src="./shared-lists.js?v=0.39"></script><script type="module" src="./price-notebook.js?v=0.39"></script></body></html>
