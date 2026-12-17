@@ -1,6 +1,24 @@
 'use strict';
 const insights=(()=>{
   let context='', purchases=[], picks=[], version=0;
+  let purchaseRevision=0,dueDay='',due=[],labels=new Map(),families=new Map();
+  function setPurchases(rows){
+    purchases=rows;
+    purchaseRevision++;
+    dueDay='';
+    labels=new Map();
+    families=new Map();
+    for(const r of rows)for(const line of r.lines){
+      const name=family(line),key=spending.analyticsKey(name);
+      if(!families.has(key))families.set(key,new Set());
+      if(line.name.length<=100)families.get(key).add(line.name);
+      const label=normalize(line.name);
+      if(!labels.has(label))labels.set(label,new Map());
+      const matches=labels.get(label);
+      if(!matches.has(key))matches.set(key,new Set());
+      matches.get(key).add(r.store);
+    }
+  }
   const shopId=store=>normalize(store);
   const scope=()=>JSON.stringify([spending.scope(),sharedEditor?.id]);
   const today=()=>couponDay.format(new Date());
@@ -36,8 +54,15 @@ const insights=(()=>{
     }
     const target=sharedEditor?.id, user=notebookAccount;
     if(!force){manualRequest=null;publicPrices=[];}
-    purchases=target?[]:spending.localRecords();
-    picks=target||user?[]:readProfile('guestPicks',[]);
+    setPurchases(target?[]:spending.localRecords());
+    // Older versions kept earlier cumulative counts after each choice, newest first.
+    const seen=new Set();
+    picks=target||user?[]:readProfile('guestPicks',[]).filter(p=>{
+      const key=JSON.stringify([p.term,p.store,p.product,p.brand,p.pack]);
+      if(seen.has(key))return false;
+      seen.add(key);
+      return true;
+    });
     if(!user)return;
     void spending.db().then(async client=>{
       if(token!==version)return;
@@ -50,14 +75,15 @@ const insights=(()=>{
     }).catch(()=>{});
     if(target)void spending.sharedRecords(target).then(rows=>{
       if(token!==version)return;
-      purchases=rows;
-      renderSuggestions();
-      if(!$('pricesView').hidden)void loadManualPrices();
+      setPurchases(rows);
+      if(!$('pricesView').hidden){render();void loadManualPrices();}
+      else renderSuggestions();
     }).catch(()=>{});
   }
   function remember(term,pick){
     const row={term,store:pick.store,product:pick.name,brand:pick.brand,pack:pick.unit};
-    const same=p=>Object.keys(row).every(k=>p[k]===row[k]);
+    const identity=Object.keys(row);
+    const same=p=>identity.every(k=>p[k]===row[k]);
     row.hits=1+(Number(picks.find(same)?.hits)||0);
     picks=[row,...picks.filter(p=>!same(p))].slice(0,500);
     if(sharedEditor)return;
@@ -65,11 +91,23 @@ const insights=(()=>{
     void rpc('remember_listk_pick',{search:term,shop:pick.store,label:pick.name,maker:pick.brand,packaging:pick.unit})
       .catch(()=>{$('editorStatus').textContent='Izbira je na listku. Sinhronizacija navad ni uspela.'});
   }
+  let indexedPicks=null;
+  const byTerm=new Map();
   function preference(term,store,offer){
+    if(indexedPicks!==picks){
+      byTerm.clear();
+      for(const pick of picks){
+        const key=JSON.stringify([pick.store,productSearchKey(pick.term)]);
+        if(!byTerm.has(key))byTerm.set(key,[]);
+        byTerm.get(key).push(pick);
+      }
+      indexedPicks=picks;
+    }
+    const relevant=byTerm.get(JSON.stringify([store,productSearchKey(term)]));
+    if(!relevant)return 0;
     const name=normalize(nameOf(offer)),brand=normalize(brandOf(offer)),pack=normalize(offer.unit);
     let score=0;
-    for(const p of picks){
-      if(p.store!==store||productSearchKey(term)!==productSearchKey(p.term))continue;
+    for(const p of relevant){
       const exact=normalize(p.product)===name;
       if(!exact&&(!brand||normalize(p.brand)!==brand))continue;
       score+=Number(p.hits)*(exact?5:1)*(pack&&normalize(p.pack)===pack?2:1);
@@ -80,17 +118,13 @@ const insights=(()=>{
     return line.productFamily||spending.analyticsName(line.name);
   }
   function aliases(query){
-    const key=spending.analyticsKey(query);
-    const names=new Set();
-    for(const r of purchases)for(const line of r.lines){
-      if(key===spending.analyticsKey(family(line))&&line.name.length<=100)names.add(line.name);
-    }
-    return [...names].slice(0,8);
+    return [...(families.get(spending.analyticsKey(query))||[])].slice(0,8);
   }
   function learned(query,label,store){
-    const key=spending.analyticsKey(query);
-    return purchases.some(r=>(!store||r.store===store)&&r.lines.some(line=>
-      normalize(label)===normalize(line.name)&&key===spending.analyticsKey(family(line))));
+    const matches=labels.get(normalize(label));
+    if(!matches)return false;
+    const stores=matches.get(spending.analyticsKey(query));
+    return !!stores&&(!store||stores.has(store));
   }
   function predictions(records,day){
     const groups=new Map();
@@ -121,9 +155,10 @@ const insights=(()=>{
     const active=new Set(pendingItems().map(i=>spending.analyticsKey(i.name)));
     const todayKey=today();
     if(!query){
-      const due=predictions(purchases,todayKey).filter(p=>!active.has(spending.analyticsKey(p.name))).slice(0,4);
-      if(due.length)panel.append(node('p','Verjetno potrebuješ','status'));
-      for(const p of due){
+      if(dueDay!==todayKey){due=predictions(purchases,todayKey);dueDay=todayKey;}
+      const upcoming=due.filter(p=>!active.has(spending.analyticsKey(p.name))).slice(0,4);
+      if(upcoming.length)panel.append(node('p','Verjetno potrebuješ','status'));
+      for(const p of upcoming){
         const button=node('button','+ '+p.name,'soft');
         button.title='Običajno na '+Math.round(p.interval)+' dni';
         button.onclick=()=>{$('newItem').value=p.name;add()};
@@ -288,5 +323,5 @@ const insights=(()=>{
       $('adminPanel').hidden=true;
     });
   }
-  return {shareNames,aliases,suggest,remember,preference,learned,load,split,showSplit,lights,setup,predictions};
+  return {revision:()=>purchaseRevision,shareNames,aliases,suggest,remember,preference,learned,load,split,showSplit,lights,setup,predictions};
 })();

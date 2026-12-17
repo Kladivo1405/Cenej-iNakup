@@ -50,8 +50,10 @@ const spending=(()=>{
     row.append(controls);
   }
   const db=async()=>(await import('./shared-lists.js?v=0.39')).connect();
-  let generation=0;
+  let generation=0,sharedCache=null;
+  function clearShared(){sharedCache=null;}
   function setLists(lists){
+    if(sharedCache&&!lists.some(list=>list.id===sharedCache.target))clearShared();
     for(const [id,label] of [['spView','Moja poraba'],['spTarget','Samo moja poraba']]){
       const select=$(id),before=select.value;
       select.replaceChildren(new Option(label,''));
@@ -90,11 +92,13 @@ const spending=(()=>{
       };
       let result=await submit(false);
       if(result==='similar'&&currentScope===scope()&&confirm('V skupni porabi je že račun z enakim datumom, trgovcem, zneskom in postavkami. Potrdi samo, če gre za drug nakup.'))result=await submit(true);
+      clearShared();
       message=result==='added'?'Račun je dodan v osebno in skupno porabo.':result==='existing'?'Ta račun je že v skupni porabi. Upoštevan je enkrat.':'Podoben račun je že v skupni porabi. Dodaten nakup ni bil prištet.';
     }
     if(currentScope!==scope())throw Error('Profil se je spremenil.');
     try{localStorage.setItem(key,JSON.stringify({store,date,cents,hasTotal,lines}));}
     catch{throw Error('Za shranjevanje analitike na napravi ni dovolj prostora.');}
+    localCache=null;
     insights.load(true);
     renderSuggestions();
     $('spMonth').value=date.slice(0,7);
@@ -118,17 +122,42 @@ const spending=(()=>{
       line.append(name,amount,track);root.append(line);
     }
   }
+  let localCache=null;
+  window.addEventListener('storage',event=>{
+    if(!event.key||event.key.startsWith(prefix())){
+      localCache=null;
+      if(!$('analyticsView').hidden&&!$('spView').value)render();
+      if(!sharedEditor){insights.load(true);renderSuggestions();}
+    }
+  });
   function localRecords(){
     const records=[],key=prefix();
+    if(localCache?.key===key)return localCache.records;
     for(let i=0;i<localStorage.length;i++){
       const k=localStorage.key(i);
       if(!k?.startsWith(key))continue;
       const row=read(k,null);
       if(row)records.push({...row,key:k});
     }
+    localCache={key,records};
     return records;
   }
-  async function sharedRecords(target){
+  // Keep only one scope in memory. Never persist another member's receipts.
+  function sharedRecords(target){
+    const key=JSON.stringify([scope(),target]);
+    if(sharedCache?.key===key&&Date.now()<sharedCache.expires)return sharedCache.promise;
+    const entry={key,target,expires:Infinity};
+    sharedCache=entry;
+    entry.promise=fetchShared(target).then(rows=>{
+      entry.expires=Date.now()+30000;
+      return rows;
+    },error=>{
+      if(sharedCache===entry)clearShared();
+      throw error;
+    });
+    return entry.promise;
+  }
+  async function fetchShared(target){
     const client=await db(),records=[];
     for(let offset=0;;offset+=250){
       const {data,error}=await client.from('shared_spending_receipts').select('date,store,cents,has_total,lines').eq('list_id',target)
@@ -186,9 +215,13 @@ const spending=(()=>{
         if(!knownFamilies.has(key))knownFamilies.set(key,row.productFamily);
       }
     }
-    const label=row=>analyticsName(row.productFamily||knownFamilies.get(analyticsKey(row.name))||row.name);
-    const productKey=row=>analyticsKey(label(row));
-    const labels=new Map(lines.map(row=>[productKey(row),label(row)]));
+    const keys=new Map(),labels=new Map();
+    for(const row of lines){
+      const label=analyticsName(row.productFamily||knownFamilies.get(analyticsKey(row.name))||row.name);
+      const key=analyticsKey(label);
+      keys.set(row,key);labels.set(key,label);
+    }
+    const productKey=row=>keys.get(row);
     const ranked=(rows,value)=>aggregate(rows,productKey,value).slice(0,10).map(([k,v])=>[labels.get(k),v]);
     bars('spProducts',ranked(lines,r=>r.cents),eur);
     const unit=$('spUnit').value;
@@ -197,16 +230,17 @@ const spending=(()=>{
     if(missing){const note=document.createElement('p');note.textContent='Postavke brez razvidne količine: '+missing+'. Njihov znesek je vključen v porabo.';$('spQuantities').append(note);}
     const list=$('spReceipts');list.replaceChildren();
     if(!receipts.length)list.textContent='Ni računov.';
+    const dateFormat=new Intl.DateTimeFormat('sl-SI');
     for(const receipt of receipts){
       const row=document.createElement('div'),label=document.createElement('span'),remove=document.createElement('button');
-      row.className='row line';label.textContent=new Date(receipt.date+'T12:00:00').toLocaleDateString('sl-SI')+' · '+receipt.store+' · '+eur(receipt.cents);
+      row.className='row line';label.textContent=dateFormat.format(new Date(receipt.date+'T12:00:00'))+' · '+receipt.store+' · '+eur(receipt.cents);
       remove.type='button';remove.className='light';remove.textContent='Odstrani';
-      remove.onclick=()=>{if(confirm('Odstrani ta račun iz osebne analitike?')){localStorage.removeItem(receipt.key);insights.load(true);renderSuggestions();render();}};
+      remove.onclick=()=>{if(confirm('Odstrani ta račun iz osebne analitike?')){localStorage.removeItem(receipt.key);localCache=null;insights.load(true);renderSuggestions();render();}};
       row.append(label);if(!target)row.append(remove);list.append(row);
     }
   }
   for(const id of ['spMonth','spPeriod','spUnit','spView'])document.getElementById(id).addEventListener('change',render);
-  window.addEventListener('wallet-account',event=>{++generation;account=event.detail;setLists([]);if(!document.getElementById('analyticsView').hidden)render();});
+  window.addEventListener('wallet-account',event=>{++generation;localCache=null;clearShared();account=event.detail;setLists([]);if(!document.getElementById('analyticsView').hidden)render();});
   document.getElementById('spTarget').onchange=()=>{$('spRefBox').hidden=!$('spTarget').value;};
   document.getElementById('spInclude').onchange=()=>{$('spTarget').disabled=!$('spInclude').checked;$('spRefBox').hidden=$('spTarget').disabled||!$('spTarget').value;};
   function refreshShared(){if(!document.hidden&&!$('analyticsView').hidden&&$('spView').value)render();}
