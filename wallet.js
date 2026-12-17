@@ -76,6 +76,8 @@
   }
   window.addEventListener('wallet-account',event=>{account=event.detail;update()});
   window.addEventListener('wallet-view',update);
+  document.body.append(dialog);
+  window.addEventListener('shopping-card',event=>{if(STORES.includes(event.detail))open(event.detail)});
   $('walletClose').onclick=()=>dialog.close();
   dialog.addEventListener('close',reset);
   $('walletImport').onclick=()=>fileInput.click();

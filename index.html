@@ -137,7 +137,7 @@ input::placeholder{color:#a4b0a6}
 #dealRows .line,#adminData .line{display:block;overflow-wrap:anywhere}
 #splitResult p,#adminData p{margin:6px 0 12px}
 .offerprice [role=img]{font-size:.72rem;margin-right:5px}
-</style></head><body><header><div><h1 class="brand-mark">Listk</h1></div></header><main>
+</style><link rel="stylesheet" href="./extras.css?v=1"></head><body><header><div><h1 class="brand-mark">Listk</h1></div></header><main>
 <nav class="app-nav" aria-label="Pogledi aplikacije">
  <a href="#seznami" id="overviewTab" aria-current="page">Seznami</a>
  <a href="#listek" id="listTab">Listek <span id="listCount" hidden></span></a>
@@ -163,6 +163,10 @@ input::placeholder{color:#a4b0a6}
  <p id="searchInboxStatus" role="status"></p><div id="searchInboxRows"></div></details>
  <details id="legacyProfiles" hidden><summary>Profili na tej napravi</summary><label>Profil <select id="profileSelect"></select></label><p id="profileStatus" role="status"></p></details>
  <p id="notebookSyncStatus" role="status"></p><p id="sharedStatus" role="status"></p><p id="authStatus" role="status"></p></section>
+ <section class="card" id="pulse">
+ <small id="hello"></small><strong id="monthAmount"></strong><div id="monthFacts"></div>
+ <div class="tool-actions"><button class="primary" id="homeReceipt">Naloži račun</button><button class="soft" id="homeWeekly">Tedenski listek</button></div>
+ <div id="saleAlerts"></div></section>
  <div class="list-page-heading"><h2 id="overviewHeading" tabindex="-1">Nakupovalni seznami</h2><a id="analyticsTab" href="#analitika" class="soft">Analitika</a></div>
  <details class="card" id="dealPanel"><summary>Akcije in katalogi</summary>
  <label>Trgovina <select id="dealShop"></select></label>
@@ -182,6 +186,10 @@ input::placeholder{color:#a4b0a6}
  <div class="list-page-heading"><h2 id="analyticsHeading" tabindex="-1">Analitika porabe</h2><a href="#seznami">← Seznami</a></div>
  <div class="card"><label>Prikaz porabe <select id="spView"><option value="">Moja poraba</option></select></label><p id="spLoad" role="status"></p><label>Mesec <input type="month" id="spMonth"></label>
  <h3>Poraba</h3><strong id="spTotal" class="sp-total"></strong><p id="spCoverage"></p></div>
+ <section class="card" id="budgetBox"><h3>Mesečni proračun</h3>
+ <form id="budgetForm" class="tool-actions"><input aria-label="Proračun v evrih" placeholder="Znesek v €" inputmode="decimal" id="budgetValue"><button class="soft">Shrani</button></form>
+ <div id="budgetInfo" role="status"></div><small>Na tej napravi za izbrani mesec in pogled. Prazno polje odstrani omejitev.</small></section>
+ <section class="card" id="spNotes"></section>
  <div class="card"><div class="row"><h3>Poraba po mesecih</h3><label>Obdobje <select id="spPeriod"><option value="3">3 meseci</option><option value="6" selected>6 mesecev</option><option value="12">12 mesecev</option></select></label></div><div id="spTrend"></div></div>
  <div class="card"><h3>Poraba po trgovcih</h3><div id="spStores"></div></div>
  <div class="card"><h3>Skupine izdelkov</h3><div id="spGroups"></div></div>
@@ -193,6 +201,7 @@ input::placeholder{color:#a4b0a6}
 <section id="listView" aria-labelledby="listHeading" hidden>
  <div class="list-page-heading"><h2 id="listHeading" tabindex="-1">Moj nakupovalni listek</h2><a href="#seznami">← Seznami</a></div>
  <div class="card shopping-list">
+  <div class="tool-actions"><button class="primary" id="shopNow">V trgovini</button><button class="soft" id="weekly">Tedenski listek</button></div>
   <button type="button" class="soft" id="listWinner" hidden></button>
   <div class="list-progress" id="editorProgress"><div class="progress-track"><span class="progress-fill"></span></div><span class="progress-count"></span></div>
   <p id="editorStatus" role="status"></p>
@@ -228,7 +237,7 @@ input::placeholder{color:#a4b0a6}
 <div id="receiptRows"></div>
 <button type="button" class="light" id="receiptAdd">Dodaj postavko</button>
 <button type="submit" class="primary">Shrani izbrane postavke</button><p class="muted">Ob prijavi se potrjeni izdelki, pakiranja, cene, trgovec in datum nakupa shranijo tudi v skupni cenik trgovca v zasebni bazi.</p>
-<p id="receiptSaveStatus" class="warn" role="status"></p></fieldset></form></details>
+<p id="receiptSaveStatus" class="warn" role="status"></p></fieldset></form><div id="savedComparison" hidden></div></details>
 </section>
 <div id="overviewTools">
 <details class="card" id="connectionSettings" hidden><summary>Povezava s Supabase</summary><p class="muted">Če si povezavo že shranil v prejšnji različici, ostane shranjena v istem brskalniku. Uporabi samo publishable/anon ključ, nikoli secret ali service_role ključa.</p><div class="config"><input id="sburl" placeholder="https://projekt.supabase.co" aria-label="Supabase URL"><input id="sbkey" placeholder="Publishable / anon key" aria-label="Supabase ključ"><button class="soft" id="save">Shrani</button></div><p class="status" id="configState"></p><details><summary>Stanje virov</summary><div class="source" id="sources">Še ni iskanja.</div></details></details></div>
@@ -276,4 +285,8 @@ input::placeholder{color:#a4b0a6}
  <div class="picker-controls"><label>Razvrsti <select id="offerSort"><option value="personal">Po mojih izbirah</option><option value="promotion">Najprej akcije</option><option value="unit">Cena na enoto</option><option value="price">Cena pakiranja</option></select></label><button id="offerReset" type="button" class="light">Samodejna izbira</button></div></div>
  <p id="offerError" role="status"></p><button class="soft" type="button" id="sparCoffeeMore" hidden>Naloži preostale Sparove kave</button><div id="offerGroups"></div>
 </dialog>
-</main><script src="./vendor/supabase/supabase.js"></script><script src="./leaflet-kw49.js"></script><script src="./supabase/functions/search-prices/product-aliases.js?v=5"></script><script src="./spending-groups.js?v=1"></script><script src="./spending.js?v=8"></script><script src="./insights.js?v=2"></script><script src="./app.js?v=0.46"></script><script src="./wallet.js"></script><script type="module" src="./shared-lists.js?v=0.39"></script><script type="module" src="./price-notebook.js?v=0.39"></script></body></html>
+</main>
+<button class="primary" type="button" id="quick" aria-label="Hitro dodaj">+</button>
+<dialog id="toolsDialog" class="offer-dialog" aria-labelledby="toolsHeading">
+<div class="picker-head row"><h2 id="toolsHeading"></h2><button class="light" id="toolsClose">Zapri</button></div><div id="toolsBody"></div></dialog>
+<script src="./vendor/supabase/supabase.js"></script><script src="./leaflet-kw49.js"></script><script src="./supabase/functions/search-prices/product-aliases.js?v=5"></script><script src="./spending-groups.js?v=1"></script><script src="./extras.js?v=1"></script><script src="./spending.js?v=9"></script><script src="./insights.js?v=3"></script><script src="./app.js?v=0.47"></script><script src="./wallet.js?v=2"></script><script type="module" src="./shared-lists.js?v=0.39"></script><script type="module" src="./price-notebook.js?v=0.39"></script></body></html>
