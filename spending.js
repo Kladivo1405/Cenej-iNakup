@@ -114,12 +114,35 @@ const spending=(()=>{
     const root=$(id);root.replaceChildren();
     if(!rows.length){root.textContent=empty;return;}
     const max=Math.max(1,...rows.map(row=>row[1]||0));
-    for(const [label,value] of rows){
-      const line=document.createElement('div'),name=document.createElement('span'),amount=document.createElement('b');
+    function addRow([label,value,entries]){
+      const line=document.createElement(entries?'summary':'div'),name=document.createElement('span'),amount=document.createElement('b');
       const track=document.createElement('div'),fill=document.createElement('i');
       line.className='sp-line';name.textContent=label;amount.textContent=value===null?'Brez računov':format(value);
       track.className='sp-track';fill.style.width=((value||0)/max*100)+'%';track.append(fill);
-      line.append(name,amount,track);root.append(line);
+      line.append(name,amount,track);
+      if(!entries){root.append(line);return;}
+      const detail=document.createElement('details');
+      detail.className='sp-product';
+      detail.append(line);
+      detail.ontoggle=()=>{
+        if(!detail.open||detail.childElementCount>1)return;
+        for(const entry of entries){
+          const item=document.createElement('div'),meta=document.createElement('small');
+          item.className='sp-entry';item.textContent=entry.name;
+          const [,month,day]=entry.date.split('-');
+          meta.textContent=Number(day)+'. '+Number(month)+'. · '+entry.store+' · '+format(entry.value);
+          item.append(meta);detail.append(item);
+        }
+      };
+      root.append(detail);
+    }
+    const limit=rows[0][2]?10:rows.length;
+    rows.slice(0,limit).forEach(addRow);
+    if(rows.length>limit){
+      const more=document.createElement('button');
+      more.type='button';more.className='soft';more.textContent='Prikaži vse ('+rows.length+')';
+      more.onclick=()=>{more.remove();rows.slice(limit).forEach(addRow)};
+      root.append(more);
     }
   }
   let localCache=null;
@@ -215,17 +238,12 @@ const spending=(()=>{
         if(!knownFamilies.has(key))knownFamilies.set(key,row.productFamily);
       }
     }
-    const keys=new Map(),labels=new Map();
-    for(const row of lines){
-      const label=analyticsName(row.productFamily||knownFamilies.get(analyticsKey(row.name))||row.name);
-      const key=analyticsKey(label);
-      keys.set(row,key);labels.set(key,label);
-    }
-    const productKey=row=>keys.get(row);
-    const ranked=(rows,value)=>aggregate(rows,productKey,value).slice(0,10).map(([k,v])=>[labels.get(k),v]);
-    bars('spProducts',ranked(lines,r=>r.cents),eur);
+    const ranked=unit=>spendingGroups.rank(receipts,{
+      grouped:$('spGrouped').checked,unit,knownFamilies,analyticsKey,analyticsName
+    });
+    bars('spProducts',ranked(null),eur);
     const unit=$('spUnit').value;
-    bars('spQuantities',ranked(lines.filter(r=>r.unit===unit&&r.qty!=null),r=>r.qty),v=>v.toLocaleString('sl-SI',{maximumFractionDigits:3})+' '+unit);
+    bars('spQuantities',ranked(unit),v=>v.toLocaleString('sl-SI',{maximumFractionDigits:3})+' '+unit);
     const missing=lines.filter(r=>r.qty===null).length;
     if(missing){const note=document.createElement('p');note.textContent='Postavke brez razvidne količine: '+missing+'. Njihov znesek je vključen v porabo.';$('spQuantities').append(note);}
     const list=$('spReceipts');list.replaceChildren();
@@ -239,7 +257,7 @@ const spending=(()=>{
       row.append(label);if(!target)row.append(remove);list.append(row);
     }
   }
-  for(const id of ['spMonth','spPeriod','spUnit','spView'])document.getElementById(id).addEventListener('change',render);
+  for(const id of ['spMonth','spPeriod','spUnit','spView','spGrouped'])document.getElementById(id).addEventListener('change',render);
   window.addEventListener('wallet-account',event=>{++generation;localCache=null;clearShared();account=event.detail;setLists([]);if(!document.getElementById('analyticsView').hidden)render();});
   document.getElementById('spTarget').onchange=()=>{$('spRefBox').hidden=!$('spTarget').value;};
   document.getElementById('spInclude').onchange=()=>{$('spTarget').disabled=!$('spInclude').checked;$('spRefBox').hidden=$('spTarget').disabled||!$('spTarget').value;};
