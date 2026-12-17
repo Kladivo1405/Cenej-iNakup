@@ -163,7 +163,7 @@ const aliases=(globalThis as typeof globalThis & {listkAliases:{
  canonical:(text:string)=>string; spellings:(text:string)=>string[]; has:(word:string)=>boolean;
 }}).listkAliases;
 const productSpellings=aliases.spellings;
-function matchingText(text:string){return aliases.canonical(norm(text));}
+function matchingText(text:string):string{return aliases.canonical(norm(text));}
 function searchWords(q:string){
  return matchingText(q.replace(measuredPackage," "))
    .split(" ").filter(word=>word.length>=3&&/^[a-z]/.test(word)&&!["pak","kos","kom"].includes(word));
@@ -321,6 +321,7 @@ function makeOffer(input:any){
     price_valid_until:valid.date,price_status:valid.status,coupon_condition:input.couponCondition as string|undefined,
     price_valid_from:input.priceValidFrom as string|undefined,listed_promotion:Boolean(input.promotion),
     verified_regular_price:Boolean(input.verifiedRegularPrice),
+    spar_deal:input.sparDeal as {price:number;from:string;until:string}|undefined,
     eligible_for_basket:false,url:input.url??null,source:input.source??null,checked_at:new Date().toISOString()};
 }
 function applyBasketEligibility(offer:any,query:string,description=""){
@@ -1007,6 +1008,32 @@ function* sparProducts(html:string):Generator<Record<string,unknown>> {
   }
   if(!chunks.length||(!models&&html.includes("CatalogProductModel")))throw new Error("SPAR: neprepoznan izpis kataloga");
 }
+// The feed uses 22:00 UTC for midnight even on winter leaflet dates.
+// Accept only complete trading days and two matching representations of a unit deal.
+function sparPricing(p:Record<string,unknown>){
+  const m=p.promotion as any;
+  const list=p.promotions;
+  const clear=m===null&&(list===null||Array.isArray(list)&&!list.length)
+    &&p.promotionPricePerSubUnit===null&&p.previousPrice===null;
+  if(clear)return {verifiedRegularPrice:true};
+  if(!m||m.type!=="specialPrice"||!Array.isArray(list)||list.length!==1)return {};
+  const v=list[0], price=v?.benefit?.value;
+  if(v?.type!==m.type||v.isActive!==m.isActive||typeof m.isActive!=="boolean"||
+    v.benefit?.type!=="unitPrice"||v.benefit.qty!=null||
+    !Array.isArray(v.restrictions)||v.restrictions.length||!Array.isArray(v.conditions)||v.conditions.length||
+    !Array.isArray(m.conditions)||m.conditions.length!==1||m.conditions[0]?.quantity!==0||
+    typeof price!=="number"||price<=0||typeof p.price!=="number"||!(price<p.price)||m.conditions[0].price!==price||
+    m.startDateTime!==v.startDateTime||m.endDateTime!==v.endDateTime||
+    !/^\d{4}-\d{2}-\d{2}T22:00:00\.000[+]00:00$/.test(m.startDateTime)||
+    !/^\d{4}-\d{2}-\d{2}T21:59:59\.000[+]00:00$/.test(m.endDateTime))return {};
+  const start=Date.parse(m.startDateTime),end=Date.parse(m.endDateTime);
+  if(!(end>start))return {};
+  const from=new Date(start+7200000).toISOString().slice(0,10);
+  const until=m.endDateTime.slice(0,10) as string;
+  const today=slovenianDay.format(new Date());
+  if(until<today||(!m.isActive&&from<=today))return {};
+  return {verifiedRegularPrice:true,sparDeal:{price,from,until}};
+}
 const sparCoffeeCategories=new Set(["mleta kava kava v zrnu","kava v kapsulah","instant kava in kavovine","kave in kavni pripravki"]);
 async function sparCoffeePage(page:number){
   const source="https://online.spar.si/search?name=kava&currentPage="+page;
@@ -1022,7 +1049,7 @@ async function sparCoffeePage(page:number){
     if(!category&&!drink)continue;
     const url="https://online.spar.si/p/"+p.slug;
     const weight=typeof p.subQty==="number"&&["KG","L"].includes(String(p.subUnit))?p.subQty+" "+String(p.subUnit).toLowerCase():undefined;
-    const offer=makeOffer({store:"Spar",name:p.name,brand:p.brand,price:p.price,weight,
+    const offer=makeOffer({store:"Spar",name:p.name,brand:p.brand,price:p.price,weight,...sparPricing(p),
       image:Array.isArray(p.photosUrl)?p.photosUrl[0]:null,url,source});
     if(offer)offers.set(url,offer);
   }
@@ -1058,6 +1085,13 @@ function sparDetail(html:string,url:string,q:string){
   const weight=decodeHtml(description.match(/Neto količina<\/h3>\s*<p>([^<]*)<\/p>/i)?.[1]??"");
   const processing=decodeHtml(description.match(/Prehrambni tip artikla<\/h3>\s*<p>([^<]*)<\/p>/i)?.[1]??"");
   if(!queryMatches(q,name,processing,weight,brandName(p.brand)??""))return null;
+  if(html.includes("CatalogProductModel")&&html.includes("self.__next_f.push([1,")){
+    for(const model of sparProducts(html)){
+      if(new URL(url).pathname!=="/p/"+model.slug||typeof model.price!=="number")continue;
+      return makeOffer({store:"Spar",name,description:processing,weight,brand:p.brand,price:model.price,
+        image:p.image??pageImage(html),url,source:url,...sparPricing(model)});
+    }
+  }
   // Repeated requests showed priceValidUntil advancing with the request time.
   return makeOffer({store:"Spar",name,description:processing,weight,brand:p.brand,price,image:p.image??pageImage(html),url,source:url});
 }
@@ -1647,6 +1681,14 @@ function notebookObservations(rows:PriceOffer[]){
    conditions:[offer.coupon_condition,offer.promotion_note].filter(Boolean).join(" · ")||null,
    minimum_quantity:offer.minimum_quantity
   });
+  const deal=offer.spar_deal;
+  // Keep conditional prices outside the automatic public basket.
+  if(retailer==="spar"&&deal)saved.push({
+   ...base,price_eur:deal.price,regular_price_eur:offer.price,unit_price_eur:unitPrice(deal.price),
+   price_kind:"loyalty",price_status:deal.from>slovenianDay.format(new Date())?"upcoming":"current",
+   price_role:"promotion",regular_price_verified:true,valid_from:deal.from,valid_until:deal.until,
+   conditions:"SPAR Online · preveri pogoje kartice in poslovalnice"
+  });
   if(offer.lidl_plus)saved.push({
    ...base,price_eur:offer.lidl_plus.price,regular_price_eur:offer.lidl_plus.previous_price??null,
    unit_price_eur:unitPrice(offer.lidl_plus.price),price_kind:"loyalty",price_status:"current",price_role:"promotion",
@@ -1837,7 +1879,7 @@ async function saveSparPage(html:string,source:string){
    if(typeof p.price!=="number"||p.price<=0)continue;
    const url="https://online.spar.si/p/"+p.slug;
    const weight=p.unit==="KG"?"1 kg":String(p.description??"").match(/Neto količina<\/h3>\s*<p>([^<]*)<\/p>/i)?.[1];
-   const offer=makeOffer({store:"Spar",name:p.name,brand:p.brand,price:p.price,weight,
+   const offer=makeOffer({store:"Spar",name:p.name,brand:p.brand,price:p.price,weight,...sparPricing(p),
      image:Array.isArray(p.photosUrl)?p.photosUrl[0]:null,url,source:url});
    if(offer)offers.set(url,offer);
  }
@@ -1853,6 +1895,7 @@ async function dailyShopPage({shop,page,category}:ShopCursor){
    const sitemap=await fetchPublic("https://online.spar.si/sitemap-categories.xml");
    if(!sitemap.ok)throw new Error("SPAR sitemap HTTP "+sitemap.status);
    const urls=[...new Set([...(await sitemap.text()).matchAll(/<loc>\s*(https:\/\/online\.spar\.si\/ca\/[a-z0-9-]+\/S\d+)\s*<\/loc>/g)].map(m=>m[1]))].sort();
+   urls.push("https://online.spar.si/ca/aktualno/iz-letaka/S17/S17-1");
    categories=urls.length;
    if(!urls[category])throw new Error("SPAR: neznana kategorija");
    const response=await fetchPublic(urls[category]+"?currentPage="+page);
