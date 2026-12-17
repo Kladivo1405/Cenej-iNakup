@@ -1722,7 +1722,7 @@ async function noteMissingProduct(query:string){
  const response=await archiveResponse([query],true);
  if(!response.ok)return;
  const data=await response.json();
- if(data.results[0]?.offers?.length===0)await searchInboxRpc("note_product_miss",{search_term:query});
+ if(!data.results[0]?.partial&&data.results[0]?.offers?.length===0)await searchInboxRpc("note_product_miss",{search_term:query});
 }
 async function storeNotebookOffers(rows:PriceOffer[]){
  const connection=warehouseConnection();
@@ -2004,7 +2004,7 @@ async function archiveResponse(input:unknown,allStores:boolean){
   if(existing)return existing;
   const request=fetch(endpoint,{
    method:"POST",headers,
-   body:JSON.stringify({p_search:search}),signal:AbortSignal.timeout(4500)
+   body:JSON.stringify({p_search:search}),signal:AbortSignal.timeout(11000)
   }).then(async response=>{
    if(!response.ok)throw new Error("Notebook lookup failed: "+response.status);
    return await response.json() as NotebookPrice[];
@@ -2039,13 +2039,23 @@ async function archiveResponse(input:unknown,allStores:boolean){
    if(nutellaQuery(q)&&hazelnutSpreadQuery(rule.query))searches.push({term:"nutoka",rule},{term:"namaz",rule});
    else searches.push({term:discoveryTerms(rule.query)[0]??"",rule});
   }
-  const matches=await Promise.all(searches.map(async ({term,rule})=>(await lookup(term)).flatMap(row=>toOffer(row,q,rule))));
+  // A broad first token can fill the per-store limit before the brand appears.
+  // Keep the original lookup and validate both result sets against the full query.
+  const specific=terms.filter(t=>t.length>=4).sort((a,b)=>b.length-a.length)[0];
+  if(allStores&&specific&&terms.length>1&&!searches.some(s=>s.term===specific&&!s.rule)){
+    searches.unshift({term:specific,rule:null});
+  }
+  let partial=false;
+  const matches=await Promise.all(searches.map(async ({term,rule})=>{
+    const rows=await lookup(term).catch(()=>{partial=true;return []});
+    return rows.flatMap(row=>toOffer(row,q,rule));
+  }));
   const offers=new Map<string,(typeof matches)[number][number]>();
   for(const offer of matches.flat()){
    const id=offer.url+"|"+offer.name+"|"+offer.unit;
    if(!offers.has(id))offers.set(id,offer);
   }
-  return {query,offers:allStores?[...sharedOffers(q,await shared),...offers.values()]:[...offers.values()].slice(0,16)};
+  return {query,partial,offers:allStores?[...sharedOffers(q,await shared),...offers.values()]:[...offers.values()].slice(0,16)};
  }));
  return new Response(JSON.stringify({results}),{headers:{...jsonHeaders,"Cache-Control":"no-store"}});
 }
