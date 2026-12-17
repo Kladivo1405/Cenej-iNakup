@@ -1262,16 +1262,7 @@ function render(){
  if(!items.length)list.innerHTML='<p class="muted">Dodaj prvi izdelek.</p>';
  const department=item=>spending.groupFor(item.name);
  const sorted=pending.slice().sort((a,b)=>spending.categories.indexOf(department(a))-spending.categories.indexOf(department(b)));
- let previous='';
  for(const i of [...sorted,...items.filter(item=>item.bought)]){
-   const heading=i.bought?'Kupljeno':department(i);
-   if(previous!==heading){
-     const label=document.createElement('h3');
-     label.className='department';
-     label.textContent=heading;
-     list.append(label);
-     previous=heading;
-   }
    const div=document.createElement('div');
    div.className='line row'+(i.bought?' is-bought':'');
    div.innerHTML=`<label class="check-item"><input type="checkbox"><span>${esc(i.name)}</span></label><div class="qty"><button class="light" data-act="minus" aria-label="Zmanjšaj količino">−</button><b>${i.qty}</b><button class="light" data-act="plus" aria-label="Povečaj količino">+</button><button class="delete" data-act="remove" aria-label="Odstrani izdelek">✕</button></div>`;
