@@ -1227,7 +1227,7 @@ function renderStoreProduct(item,store){
    </div>`;
  }else{
    const searched=Object.hasOwn(offers,item.id);
-   const looking=busy&&!searched;
+   const looking=!searched&&(busy||previewRunning);
    const unavailable=savedPick(item,store);
    const message=unavailable?(sharedEditor?'Skupna izbira: ':'Shranjena izbira: ')+unavailable.name+' · preveri veljavnost ali količino.':rows.length?'Izberi eno od ponudb':looking?'Iskanje še poteka …':
      failures[item.id]?'Iskanje ni uspelo':!searched?'Cene še niso bile preverjene':
@@ -1318,7 +1318,7 @@ if(pending.length){
    badge.onclick=()=>{openStore=infoWinner.store;location.hash='cene';render()};
  }else badge.textContent=checking?'Iščem cene za celoten listek …':'Nobena trgovina nima cen za vse preostale izdelke.';
 }
-if(!$('listView').hidden)schedulePreview();
+if(!$('listView').hidden||!$('pricesView').hidden)schedulePreview();
 renderStoreNavigation(results);
 const root=$('stores');root.replaceChildren();for(const r of results.filter(result=>result.store===openStore)){const card=document.createElement('section');card.className='card store';const head=document.createElement('div');head.className='storehead';head.innerHTML=`<h2>${esc(r.store)}</h2>${winner&&winner.store===r.store?'<span class="pill">Najcenejša potrjena</span>':r.missing.length?`<span class="warn">⚠ ${r.missing.length} manjka</span>`:''}`;card.append(head);
 for(const item of pending)card.append(renderStoreProduct(item,r.store));
@@ -1339,27 +1339,35 @@ async function refreshRetailerArchive(){
  const url=localStorage.getItem('cn_sb_url'),key=localStorage.getItem('cn_sb_key');
  const queries=[...new Set(pendingItems().map(item=>item.name).filter(name=>name.length>=2&&name.length<=100))];
  if(!url||!isPublicSupabaseKey(key||'')||!queries.length)return;
- const signature=JSON.stringify([url,key,queries]);
+ const signature=JSON.stringify([url,key,[...queries].sort()]);
  if(archiveRequest?.signature===signature&&Date.now()<archiveRequest.expires)return;
  const request={signature,expires:Infinity};
  archiveRequest=request;
- retailerArchive=new Map();
+ retailerArchive=new Map(queries.filter(q=>retailerArchive.has(q)).map(q=>[q,retailerArchive.get(q)]));
+ let incomplete=false;
  try{
-   const results=[];
    for(let start=0;start<queries.length;start+=20){
      const response=await fetch(url.replace(/\/$/,'')+'/functions/v1/search-prices',{
        method:'POST',headers:{'Content-Type':'application/json',apikey:key,Authorization:'Bearer '+key},
-       body:JSON.stringify({action:'retailer-archive',queries:queries.slice(start,start+20)}),signal:AbortSignal.timeout(7000)
+       body:JSON.stringify({action:'retailer-archive',queries:queries.slice(start,start+20)}),signal:AbortSignal.timeout(18000)
      });
      if(archiveRequest!==request)return;
      if(!response.ok)throw Error('HTTP '+response.status);
      const data=await response.json();
      if(!Array.isArray(data.results))throw Error('Manjkajo rezultati Beležnice');
-     results.push(...data.results);
+     if(archiveRequest!==request)return;
+     for(const result of data.results){
+       if(!Array.isArray(result.offers))continue;
+       if(result.partial){
+         incomplete=true;
+         const old=retailerArchive.get(result.query)||[];
+         const fresh=new Set(result.offers.map(offerId));
+         retailerArchive.set(result.query,[...result.offers,...old.filter(o=>!fresh.has(offerId(o)))]);
+       }else retailerArchive.set(result.query,result.offers);
+     }
    }
    if(archiveRequest!==request)return;
-   retailerArchive=new Map(results.map(({query,offers})=>[query,Array.isArray(offers)?offers:[]]));
-   request.expires=Date.now()+5*60000;
+   request.expires=Date.now()+(incomplete?60000:5*60000);
  }catch{
    if(archiveRequest!==request)return;
    request.expires=Date.now()+15000;
@@ -1406,10 +1414,11 @@ function applyItemOffers(item,data){
      sourcesByItem[item.id]=data.sources||{};
      Object.assign(sources,sourcesByItem[item.id]);
 }
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)schedulePreview()});
 function schedulePreview(){
  clearTimeout(previewTimer);
  previewTimer=setTimeout(async()=>{
-   if($('listView').hidden||document.hidden)return;
+   if(($('listView').hidden&&$('pricesView').hidden)||document.hidden)return;
    void loadManualPrices();
    void refreshRetailerArchive();
    if(previewRunning||busy)return;
