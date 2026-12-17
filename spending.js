@@ -6,10 +6,10 @@ const spending=(()=>{
   const rules=[
     ['Sadje in zelenjava',/banan|jabol|jagod|solat|paprik|krompir|borovnic|hrusk|buck|paradiznik|zelenjav|koren|malin|sampinjon/],
     ['Mlečni izdelki in jajca',/mlek|jog|smetan|maslo|\bsir\b|jajc|skut|mocarel/],
-    ['Meso in ribe',/salama|piscanc|govej|svinj|hrenov|klobas|prsut|tunin|losos|narezek/],
+    ['Meso in ribe',/salama|poli\b|piscanc|govej|svinj|hrenov|klobas|prsut|tunin|losos|narezek/],
     ['Pekovski izdelki',/kruh|struck|kajzer|zemlj|roglji|toast|sendvic/],
     ['Pijače',/\b(vino|pivo|sok|voda|kava|rebula|caj)\b/],
-    ['Shramba in prigrizki',/ketchup|kecap|nutella|namaz|testenin|riz\b|moka|kosmi|kasa|zdrob|keks|cokol|cips|sladkor|majonez/],
+    ['Shramba in prigrizki',/ketchup|kecap|nutella|namaz|gres|griz|testenin|riz\b|moka|kosmi|kasa|zdrob|keks|cokol|cips|sladkor|majonez/],
     ['Gospodinjstvo in nega',/praln|detergent|brisac|papir|plenice|cistil|milo|sampon|robck|vatr|madez/]
   ];
   const categories=[...rules.map(([name])=>name),'Drugo'];
@@ -41,7 +41,7 @@ const spending=(()=>{
     paid.inputMode='decimal';paid.className='sp-line-paid';paid.value=data.linePaid??data.receiptValues?.[3]??'';
     const group=field(controls,'Skupina izdelka',document.createElement('select'));group.className='sp-group';
     group.add(new Option('Samodejno',''));categories.forEach(c=>group.add(new Option(c,c)));
-    const family=field(controls,'Skupni naziv za statistiko',document.createElement('input'));
+    const family=field(controls,'Skupni naziv za analitiko in iskanje',document.createElement('input'));
     family.className='sp-family';family.maxLength=80;
     family.value=analyticsName(data.productFamily||data.name||'');
     const original=row.querySelectorAll('input')[1];
@@ -49,7 +49,7 @@ const spending=(()=>{
     if(data.name&&paid.value==='')controls.open=true;
     row.append(controls);
   }
-  const db=async()=>(await import('./shared-lists.js?v=0.38')).connect();
+  const db=async()=>(await import('./shared-lists.js?v=0.39')).connect();
   let generation=0;
   function setLists(lists){
     for(const [id,label] of [['spView','Moja poraba'],['spTarget','Samo moja poraba']]){
@@ -95,6 +95,8 @@ const spending=(()=>{
     if(currentScope!==scope())throw Error('Profil se je spremenil.');
     try{localStorage.setItem(key,JSON.stringify({store,date,cents,hasTotal,lines}));}
     catch{throw Error('Za shranjevanje analitike na napravi ni dovolj prostora.');}
+    insights.load(true);
+    renderSuggestions();
     $('spMonth').value=date.slice(0,7);
     return message;
   }
@@ -116,30 +118,42 @@ const spending=(()=>{
       line.append(name,amount,track);root.append(line);
     }
   }
+  function localRecords(){
+    const records=[],key=prefix();
+    for(let i=0;i<localStorage.length;i++){
+      const k=localStorage.key(i);
+      if(!k?.startsWith(key))continue;
+      const row=read(k,null);
+      if(row)records.push({...row,key:k});
+    }
+    return records;
+  }
+  async function sharedRecords(target){
+    const client=await db(),records=[];
+    for(let offset=0;;offset+=250){
+      const {data,error}=await client.from('shared_spending_receipts').select('date,store,cents,has_total,lines').eq('list_id',target)
+        .order('date').order('image_hash').range(offset,offset+249);
+      if(error)throw error;
+      records.push(...data.map(row=>({...row,hasTotal:row.has_total})));
+      if(data.length<250)return records;
+    }
+  }
   async function render(){
-    const revision=++generation,target=$('spView').value,records=[],key=prefix();
+    const revision=++generation,target=$('spView').value,records=[];
     $('spLoad').textContent='';
     if(target){
       const context=scope()+target;
       if(lastScope!==context)display([],target);
       $('spLoad').textContent='Nalagam skupno porabo …';
       try{
-        const client=await db();
-        for(let offset=0;;offset+=250){
-          const {data,error}=await client.from('shared_spending_receipts').select('date,store,cents,has_total,lines').eq('list_id',target)
-            .order('date').order('image_hash').range(offset,offset+249);
-          if(revision!==generation)return;
-          if(error)throw error;
-          records.push(...data.map(row=>({...row,hasTotal:row.has_total})));
-          if(data.length<250)break;
-        }
+        const shared=await sharedRecords(target);
+        if(revision!==generation)return;
+        records.push(...shared);
       }catch{if(revision===generation){display([],target);$('spLoad').textContent='Skupne porabe ni bilo mogoče naložiti.';}return;}
       $('spLoad').textContent='';
     }else{
 
-    for(let i=0;i<localStorage.length;i++){
-      const k=localStorage.key(i);if(k?.startsWith(key)){const row=read(k,null);if(row)records.push({...row,key:k});}
-    }
+      records.push(...localRecords());
     }
     display(records,target);
   }
@@ -187,7 +201,7 @@ const spending=(()=>{
       const row=document.createElement('div'),label=document.createElement('span'),remove=document.createElement('button');
       row.className='row line';label.textContent=new Date(receipt.date+'T12:00:00').toLocaleDateString('sl-SI')+' · '+receipt.store+' · '+eur(receipt.cents);
       remove.type='button';remove.className='light';remove.textContent='Odstrani';
-      remove.onclick=()=>{if(confirm('Odstrani ta račun iz osebne analitike?')){localStorage.removeItem(receipt.key);render();}};
+      remove.onclick=()=>{if(confirm('Odstrani ta račun iz osebne analitike?')){localStorage.removeItem(receipt.key);insights.load(true);renderSuggestions();render();}};
       row.append(label);if(!target)row.append(remove);list.append(row);
     }
   }
@@ -198,5 +212,5 @@ const spending=(()=>{
   function refreshShared(){if(!document.hidden&&!$('analyticsView').hidden&&$('spView').value)render();}
   window.addEventListener('focus',refreshShared);
   window.setInterval(refreshShared,60000);
-  return {render,scope,save,reviewRow,setLists};
+  return {render,scope,save,reviewRow,setLists,db,localRecords,sharedRecords,groupFor,categories,analyticsName,analyticsKey};
 })();

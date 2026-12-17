@@ -1,4 +1,4 @@
-import {connect} from './shared-lists.js?v=0.38';
+import {connect} from './shared-lists.js?v=0.39';
 
 const retailers = new Map([['Lidl','lidl'],['Hofer','hofer'],['Spar','spar'],['Tuš','tus'],['Mercator','mercator'],['Eurospin','eurospin']]);
 const status = document.getElementById('notebookSyncStatus');

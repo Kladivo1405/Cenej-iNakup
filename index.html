@@ -124,6 +124,12 @@ input::placeholder{color:#a4b0a6}
 #walletStores img{width:52px;height:42px;object-fit:contain}
 #walletStores button{display:grid;justify-items:center;gap:4px}
 .sp-total{font-size:2.4rem;letter-spacing:-.04em}.sp-line{display:grid;grid-template-columns: minmax(0,1fr) auto;gap:4px 10px;margin:12px 0}.sp-track{grid-column:1/-1;background:#334138;border-radius:4px;height:7px;overflow:hidden}.sp-track i{height:100%;display:block;background:var(--green,#92da73)}#analyticsView h3{margin:8px 0}#analyticsTab{padding:10px;border-radius:12px;text-decoration:none}.sp-controls{margin-top:8px}
+#predictions button{margin:0 6px 6px 0}
+#list .department{color:var(--accent,#adf77b);font-size:1rem;margin:20px 0 0}
+#dealRows{max-height:62vh;overflow:auto;margin-top:14px}
+#dealRows .line,#adminData .line{display:block;overflow-wrap:anywhere}
+#splitResult p,#adminData p{margin:6px 0 12px}
+.offerprice [role=img]{font-size:.72rem;margin-right:5px}
 </style></head><body><header><div><h1 class="brand-mark">Listk</h1></div></header><main>
 <nav class="app-nav" aria-label="Pogledi aplikacije">
  <a href="#seznami" id="overviewTab" aria-current="page">Seznami</a>
@@ -151,6 +157,10 @@ input::placeholder{color:#a4b0a6}
  <details id="legacyProfiles" hidden><summary>Profili na tej napravi</summary><label>Profil <select id="profileSelect"></select></label><p id="profileStatus" role="status"></p></details>
  <p id="notebookSyncStatus" role="status"></p><p id="sharedStatus" role="status"></p><p id="authStatus" role="status"></p></section>
  <div class="list-page-heading"><h2 id="overviewHeading" tabindex="-1">Nakupovalni seznami</h2><a id="analyticsTab" href="#analitika" class="soft">Analitika</a></div>
+ <details class="card" id="dealPanel"><summary>Akcije in katalogi</summary>
+ <label>Trgovina <select id="dealShop"></select></label>
+ <div id="dealRows"></div></details>
+ <details class="card" id="adminPanel" hidden><summary>Pregled cenikov</summary><div id="adminData"></div></details>
  <div id="listCards"></div><div id="sharedCards"></div>
  <details class="card" id="createList"><summary>＋ Nov seznam</summary>
  <form id="newListForm"><input id="newListName" aria-label="Ime seznama" placeholder="Ime seznama" maxlength="60" required><details id="shareNewList"><summary>Dodaj uporabnika</summary>
@@ -183,7 +193,7 @@ input::placeholder{color:#a4b0a6}
    <input id="newItem" type="search" placeholder="Poišči ali vpiši izdelek" aria-label="Poišči ali vpiši izdelek" autocomplete="off" maxlength="100">
    <button id="addBtn" type="submit" class="primary">Dodaj</button>
   </form>
-  <div id="suggestionPanel" hidden><p id="suggestionLabel" class="status"></p><div id="suggestions"></div></div>
+  <div id="predictions"></div><div id="suggestionPanel" hidden><p id="suggestionLabel" class="status"></p><div id="suggestions"></div></div>
   <div id="list"></div>
   <div class="list-actions">
    <button class="primary" id="refresh" type="button">Poišči cene</button>
@@ -234,7 +244,9 @@ input::placeholder{color:#a4b0a6}
   <p class="status" id="progress" role="status"></p>
   <p id="priceEmpty" class="muted">Najprej dodaj izdelke na listek.</p>
   <a id="priceSettings" href="#nastavitve" hidden>Odpri nastavitve povezave</a>
-  <div id="priceSummary"><div class="summary"><small>Najcenejša popolna košarica (glede na tvoje izbire)</small><div><strong id="winner">—</strong></div><div id="winnerNote" style="font-size:13px;color:#c5d7ca">Dodaj izdelke in poišči cene.</div><p id="infoSummary" style="margin-top:8px;font-size:13px;color:#c5d7ca"></p></div><div class="notice" style="margin-top:12px"><label><input id="infoMode" type="checkbox" style="width:auto;margin-right:8px">Pri samodejni izbiri daj prednost primerljivim ponudbam z informativno ceno</label><div class="status" style="margin-top:5px">Cene niso nujno aktualne. Pri izračunu so jasno označene.</div></div></div>
+  <label class="check-item"><input type="checkbox" id="splitToggle" autocomplete="off"> Združi nakup v največ dveh trgovinah</label>
+ <div id="splitResult" aria-live="polite"></div>
+ <div id="priceSummary"><div class="summary"><small>Najcenejša popolna košarica (glede na tvoje izbire)</small><div><strong id="winner">—</strong></div><div id="winnerNote" style="font-size:13px;color:#c5d7ca">Dodaj izdelke in poišči cene.</div><p id="infoSummary" style="margin-top:8px;font-size:13px;color:#c5d7ca"></p></div><div class="notice" style="margin-top:12px"><label><input id="infoMode" type="checkbox" style="width:auto;margin-right:8px">Pri samodejni izbiri daj prednost primerljivim ponudbam z informativno ceno</label><div class="status" style="margin-top:5px">Cene niso nujno aktualne. Pri izračunu so jasno označene.</div></div></div>
  </div>
  <div id="priceStores"><h2 style="margin:22px 3px 13px" id="storesHeading" tabindex="-1">Košarice po trgovinah</h2><div id="storeNav" class="store-navigation" role="group" aria-labelledby="storesHeading"></div><div id="stores"></div>
 </div><details hidden id="manualPrices" class="card"><summary>Vnesi ceno</summary>
@@ -254,7 +266,7 @@ input::placeholder{color:#a4b0a6}
 <p id="deleteListError" role="status"></p></dialog>
 <dialog id="offerDialog" class="offer-dialog" aria-labelledby="offerHeading">
  <div class="picker-head"><div class="row"><div><small id="offerStore"></small><h2 id="offerHeading"></h2></div><button id="offerClose" type="button" class="light" aria-label="Zapri ponudbe">Zapri</button></div>
- <div class="picker-controls"><label>Razvrsti <select id="offerSort"><option value="promotion">Najprej akcije</option><option value="unit">Cena na enoto</option><option value="price">Cena pakiranja</option></select></label><button id="offerReset" type="button" class="light">Samodejna izbira</button></div></div>
+ <div class="picker-controls"><label>Razvrsti <select id="offerSort"><option value="personal">Po mojih izbirah</option><option value="promotion">Najprej akcije</option><option value="unit">Cena na enoto</option><option value="price">Cena pakiranja</option></select></label><button id="offerReset" type="button" class="light">Samodejna izbira</button></div></div>
  <p id="offerError" role="status"></p><button class="soft" type="button" id="sparCoffeeMore" hidden>Naloži preostale Sparove kave</button><div id="offerGroups"></div>
 </dialog>
-</main><script src="./vendor/supabase/supabase.js"></script><script src="./leaflet-kw49.js"></script><script src="./supabase/functions/search-prices/product-aliases.js?v=5"></script><script src="./spending.js?v=5"></script><script src="./app.js?v=0.42"></script><script src="./wallet.js"></script><script type="module" src="./shared-lists.js?v=0.38"></script><script type="module" src="./price-notebook.js?v=0.38"></script></body></html>
+</main><script src="./vendor/supabase/supabase.js"></script><script src="./leaflet-kw49.js"></script><script src="./supabase/functions/search-prices/product-aliases.js?v=5"></script><script src="./spending.js?v=6"></script><script src="./insights.js?v=1"></script><script src="./app.js?v=0.43"></script><script src="./wallet.js"></script><script type="module" src="./shared-lists.js?v=0.39"></script><script type="module" src="./price-notebook.js?v=0.39"></script></body></html>

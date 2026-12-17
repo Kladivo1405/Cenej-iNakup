@@ -114,6 +114,7 @@ async function refreshAdmin(id){
     const allowed=await query(client.rpc('is_price_admin'));
     if(account?.id!==id || allowed!==true)return;
     priceAdmin=true;
+    byId('adminPanel').hidden=false;
     byId('manualHint').textContent='Cena se objavi neposredno v ceniku trgovca.';
     byId('manualPriceForm').querySelector('button').textContent='Objavi ceno';
     byId('manualPrices').hidden=byId('adminBadge').hidden=byId('searchInbox').hidden=false;
@@ -230,6 +231,7 @@ async function enterEditor(list,navigate=true){
     $('editorStatus').textContent='';
     if(JSON.stringify(items)!==JSON.stringify(latest)){
       items=latest;
+      insights.load(true);
       render();
       if(offerDialog.open){
         if(!items.some(row=>row.id===offerOrigin?.dataset.offerItem))offerDialog.close();

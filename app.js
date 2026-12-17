@@ -42,7 +42,7 @@ const persist=()=>{
 const normalize=s=>String(s||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9%,.]+/g,' ').trim();
 function productSearchKey(text){return listkAliases.canonical(normalize(text));}
 function manualSearchNames(name){
- const names=[name,receiptName(name)];
+ const names=[name,receiptName(name),...insights.aliases(name)];
  return [...new Set(names.flatMap(listkAliases.receiptSpellings))];
 }
 
@@ -97,7 +97,7 @@ function alternativesFor(item,store){
 }
 function archiveRows(item,store){
  const names=[item.name,receiptName(item.name)];
- return [...publicPrices.filter(row=>names.some(name=>listkAliases.receiptMatches(name,row.name))&&isComparable(item,row)),...(retailerArchive.get(item.name)||[])].filter(row=>storeOf(row)===store);
+ return [...publicPrices.filter(row=>(names.some(name=>listkAliases.receiptMatches(name,row.name))||insights.learned(item.name,row.name,store)||row.families?.includes(productSearchKey(item.name)))&&isComparable(item,row)),...(retailerArchive.get(item.name)||[])].filter(row=>storeOf(row)===store);
 }
 const leafletMatches = new Map();
 const sparPlusCoffee={
@@ -288,7 +288,7 @@ function openOfferPicker(item,store,rows,origin){
  $('offerHeading').textContent=item.name;
  $('offerStore').textContent=store;
  const sort=$('offerSort');
- sort.value='promotion';
+ sort.value='personal';
  const match=offer=>!offer.substitution_reason&&isComparable(item,offer);
  const refresh=()=>{
    const pick=savedPick(item,store);
@@ -297,6 +297,7 @@ function openOfferPicker(item,store,rows,origin){
    const output=$('offerGroups');
    output.replaceChildren();
    if(pick){const note=document.createElement('p');note.textContent='Shranjena izbira: '+[pick.name,pick.unit].filter(Boolean).join(' · ');output.append(note);}
+   const scores=new Map(rows.map(o=>[o,insights.preference(item.name,store,o)]));
    function compare(a,b){
      const aPrice=offerForQuantity(a,item)??offerForQuantity(a,item,true)??a;
      const bPrice=offerForQuantity(b,item)??offerForQuantity(b,item,true)??b;
@@ -306,6 +307,7 @@ function openOfferPicker(item,store,rows,origin){
        if(av!==bv)return av-bv;
      }
      if(sort.value==='price')return numericPrice(aPrice)-numericPrice(bPrice);
+     if(sort.value==='personal'&&scores.get(b)!==scores.get(a))return scores.get(b)-scores.get(a);
      return Number(Boolean(a.substitution_reason))-Number(Boolean(b.substitution_reason))||
        Number(Boolean(a.lastKnown))-Number(Boolean(b.lastKnown))||
        Number(offerPromotion(b)||Boolean(activeLidlPlus(b)))-Number(offerPromotion(a)||Boolean(activeLidlPlus(a)))||
@@ -504,6 +506,7 @@ function productCard(item,store,offer,current,refresh){
      if(sharedEditor){await saveSharedPick(item,store,pick,button);return;}
      item.offerPicks??={};
      item.offerPicks[store]=pick;
+     insights.remember(item.name,pick);
      rememberProduct(item.name);
      delete choices[legacyChoiceKey(item,store)];
      const brand=genericBeer(item)&&beerBrand(offer);
@@ -970,6 +973,7 @@ function showView(focus=false){
  if(view==='analytics')spending.render();
  if(view==='list')schedulePreview();
  if(view==='prices'){
+   render();
    void loadManualPrices();
    void refreshCoupons();
    void refreshRetailerArchive();
@@ -1116,7 +1120,7 @@ $('newListForm').onsubmit=async event=>{
    if(button.disabled)return;
    button.disabled=true;
    try{
-     const {createWithMember}=await import('./shared-lists.js?v=0.38');
+     const {createWithMember}=await import('./shared-lists.js?v=0.39');
      await createWithMember(name,email);
      form.reset();$('shareNewList').open=false;$('createList').open=false;
    }catch(error){$('newListStatus').textContent=error.message;}
@@ -1193,7 +1197,7 @@ function renderStoreProduct(item,store){
        ${offer.checked_at?`<br><small>Zajeto: ${esc(new Date(offer.checked_at).toLocaleString('sl-SI'))}</small>`:''}
        ${validOfferLink(offer.url)?`<br><a href="${esc(offer.url)}" target="_blank" rel="noopener noreferrer">Odpri ponudbo ↗</a>`:''}
      </div>
-     <div class="offerprice">${money(numericPrice(offer)*item.qty)}
+     <div class="offerprice" data-item="${esc(item.id)}">${money(numericPrice(offer)*item.qty)}
        ${unitPrice?`<small class="unit-price">${esc(unitPrice)}</small>`:''}
      </div>
    </div>`;
@@ -1256,7 +1260,18 @@ function render(){
  const list=$('list');
  list.replaceChildren();
  if(!items.length)list.innerHTML='<p class="muted">Dodaj prvi izdelek.</p>';
- for(const i of [...pending,...items.filter(item=>item.bought)]){
+ const department=item=>spending.groupFor(item.name);
+ const sorted=pending.slice().sort((a,b)=>spending.categories.indexOf(department(a))-spending.categories.indexOf(department(b)));
+ let previous='';
+ for(const i of [...sorted,...items.filter(item=>item.bought)]){
+   const heading=i.bought?'Kupljeno':department(i);
+   if(previous!==heading){
+     const label=document.createElement('h3');
+     label.className='department';
+     label.textContent=heading;
+     list.append(label);
+     previous=heading;
+   }
    const div=document.createElement('div');
    div.className='line row'+(i.bought?' is-bought':'');
    div.innerHTML=`<label class="check-item"><input type="checkbox"><span>${esc(i.name)}</span></label><div class="qty"><button class="light" data-act="minus" aria-label="Zmanjšaj količino">−</button><b>${i.qty}</b><button class="light" data-act="plus" aria-label="Povečaj količino">+</button><button class="delete" data-act="remove" aria-label="Odstrani izdelek">✕</button></div>`;
@@ -1275,6 +1290,7 @@ function render(){
  }
 couponRenderDay=couponDay.format(new Date());
 const results=STORES.map(store=>calc(store,couponRenderDay)),complete=results.filter(x=>!x.missing.length&&!x.excluded.length&&pending.length),confirmed=complete.filter(x=>!x.unverified.length&&!x.discount),winner=[...confirmed].sort((a,b)=>a.total-b.total)[0],infoWinner=[...complete].sort((a,b)=>a.total-b.total)[0];$('winner').textContent=winner?winner.store+' · '+money(winner.total):'—';$('winnerNote').textContent=winner?'Najcenejša popolna košarica s potrjenimi cenami.':'Nobena trgovina nima potrjenih cen za vse izdelke.';let info=$('infoSummary');if(info){info.textContent=(infoWinner||results.some(r=>r.discount))?(infoWinner?'Informativno najcenejša: '+infoWinner.store+' · '+money(infoWinner.total)+(infoWinner.discount?' (ocena s kuponom)':infoWinner.unverified.length?' (vključuje nepotrjene cene)':''):'Ni popolne informativne košarice.'):'Za primerjavo celotnega listka potrebuje trgovina ceno za vsako postavko.'}
+insights.showSplit(results,pending);
 const badge=$('listWinner');
 badge.hidden=!pending.length;
 badge.replaceChildren();
@@ -1291,6 +1307,7 @@ if(!$('listView').hidden)schedulePreview();
 renderStoreNavigation(results);
 const root=$('stores');root.replaceChildren();for(const r of results.filter(result=>result.store===openStore)){const card=document.createElement('section');card.className='card store';const head=document.createElement('div');head.className='storehead';head.innerHTML=`<h2>${esc(r.store)}</h2>${winner&&winner.store===r.store?'<span class="pill">Najcenejša potrjena</span>':r.missing.length?`<span class="warn">⚠ ${r.missing.length} manjka</span>`:''}`;card.append(head);
 for(const item of pending)card.append(renderStoreProduct(item,r.store));
+if(!$('pricesView').hidden)queueMicrotask(()=>{if(card.isConnected)insights.lights(r.store,r.rows)});
 renderCoupon(r,card);
 const manualButton=document.createElement('button');
 manualButton.type='button';
@@ -1336,16 +1353,21 @@ async function refreshRetailerArchive(){
 }
 async function loadManualPrices(){
  const names=[...new Set(pendingItems().flatMap(item=>manualSearchNames(item.name)))];
- const signature=JSON.stringify(names);
+ const signature=JSON.stringify([spending.scope(),sharedEditor?.id,names]);
  if(manualRequest?.signature===signature && Date.now()<manualRequest.expires)return;
  const request={signature,expires:Infinity};manualRequest=request;
  try{
-   const db=await (await import('./shared-lists.js?v=0.38')).connect();
+   const db=await (await import('./shared-lists.js?v=0.39')).connect();
    const prices=[];
+   const {data:links}=await db.rpc('listk_receipt_names',{terms:names}).then(result=>result,()=>({data:[]}));
+   if(manualRequest!==request)return;
+   for(const link of links||[])if(!names.includes(link.label))names.push(link.label);
    for(let i=0;i<names.length;i+=100){
      const {data,error}=await db.rpc('list_manual_prices',{names:names.slice(i,i+100)});
      if(error)throw error;
-     for(const row of data)prices.push({store:STORES.find(s=>normalize(s)===row.retailer_id),name:row.product_name,unit:row.packaging,
+     for(const row of data)prices.push({
+       families:(links||[]).filter(link=>link.shop===row.retailer_id&&link.label===row.product_name).map(link=>productSearchKey(link.family)),
+       store:STORES.find(s=>normalize(s)===row.retailer_id),name:row.product_name,unit:row.packaging,
        price:Number(row.price_eur),checked_at:row.observed_on,adminPrice:true,lastKnown:true,lastKnownForBasket:true,price_status:'unverified'});
    }
    if(manualRequest!==request)return;
@@ -1442,7 +1464,9 @@ function receiptName(text){
 function importedPrice(item,store){
  const requested=amount(item.name);
  const row=receiptHistory.find(row=>{
-   if(row.store!==store||!listkAliases.receiptMatches(receiptName(item.name),receiptName(row.name)))return false;
+   if(row.store!==store)return false;
+   if(!listkAliases.receiptMatches(receiptName(item.name),receiptName(row.name))&&
+      !insights.learned(item.name,row.name,store))return false;
    if(!requested)return true;
    const size=amount(row.unit);
    return size&&size.kind===requested.kind&&size.count===requested.count&&Math.abs(size.v-requested.v)<0.000001;
@@ -1557,7 +1581,7 @@ async function recognizeReceipt(file,store){
  finally{await worker.terminate()}
 }
 async function recognizeReceiptWithAI(file,store){
- const {connect}=await import('./shared-lists.js?v=0.38');
+ const {connect}=await import('./shared-lists.js?v=0.39');
  const client=await connect();
  const {data:{session},error}=await client.auth.getSession();
  if(error||!session)throw new Error('Za branje z AI se prijavi v razdelku Moj račun.');
@@ -1714,8 +1738,12 @@ function initReceiptImport(){
      const save=$('receiptForm').querySelector('button[type=submit]');
      save.disabled=true;
      try{
-       const {syncPrices}=await import('./price-notebook.js?v=0.38');
+       const {syncPrices}=await import('./price-notebook.js?v=0.39');
        if(await syncPrices(entries)){
+         const pairs=accepted.filter(({row})=>row.querySelector('.sp-use')?.checked)
+           .map(({row,entry})=>({label:entry.name,family:row.querySelector('.sp-family').value.trim()}))
+           .filter(pair=>pair.family&&normalize(pair.family)!==normalize(pair.label));
+         if(analysed&&pairs.length)void insights.shareNames(entries[0].store,pairs);
          receiptMessage='Shranjeno v skupni cenik trgovca: '+entries.length+'.';
          manualRequest=null;void loadManualPrices();
        }else receiptMessage='Shranjeno na napravi. Po prijavi se bodo cene prenesle samodejno.';
@@ -1809,12 +1837,13 @@ function renderSuggestions(){
  const target=$('suggestions'),query=normalize($('newItem').value);
  target.replaceChildren();
  const matches=new Map();
+ const habits=insights.suggest(query);
  const history=readProfile(suggestionHistoryKey(),[]);
  const bought=items.filter(item=>item.bought);
  const active=new Set(pendingItems().map(item=>productSearchKey(item.name)));
  const receipts=sharedEditor?[]:receiptHistory.filter(row=>(row.notebookOwner||null)===notebookAccount);
  const defaults=query?commonProducts.map(name=>({name})):[];
- for(const product of [...history,...bought,...receipts,...defaults]){
+ for(const product of [...history,...habits,...bought,...receipts,...defaults]){
    const key=productSearchKey(product.name);
    if(!key||matches.has(key)||(!query&&active.has(key)))continue;
    const score=suggestionScore(query,product.name);
@@ -1895,7 +1924,7 @@ function initProfiles(){
    const submit=event.currentTarget.querySelector('button');
    submit.disabled=true;
    try{
-     const {syncPrices,submitProposal}=await import('./price-notebook.js?v=0.38');
+     const {syncPrices,submitProposal}=await import('./price-notebook.js?v=0.39');
      if(priceAdmin){
        savePrices([row],false);
        if(!await syncPrices([row]))throw Error('Za objavo se prijavi.');
@@ -1917,6 +1946,7 @@ if(!localStorage.getItem('cn_sb_url')&&!localStorage.getItem('cn_sb_key')){
  localStorage.setItem('cn_sb_url',accountProject);
  localStorage.setItem('cn_sb_key',accountPublicKey);
 }
+insights.setup();
 initProfiles();
 showView();
 initReceiptImport();
