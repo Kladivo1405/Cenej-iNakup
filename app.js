@@ -21,7 +21,7 @@ let activeProfile=profiles.find(p=>p.id===storedProfile)?.id||'default';
 const profileKey=key=>activeProfile==='default'?key:key+':'+activeProfile;
 const readProfile=(key,fallback)=>read(profileKey(key),fallback);
 const writeProfile=(key,value)=>localStorage.setItem(profileKey(key),JSON.stringify(value));
-let receiptHistory=readProfile(receiptKey,[]),preferences=readProfile(preferencesKey,[]);
+let receiptHistory=readProfile(receiptKey,[]);
 function loadListState(){
  return readProfile(listsKey,{activeId:'default',lists:[{id:'default',name:'Moj nakupovalni listek',items:readProfile(itemsKey,[])}]});
 }
@@ -504,6 +504,7 @@ function productCard(item,store,offer,current,refresh){
      if(sharedEditor){await saveSharedPick(item,store,pick,button);return;}
      item.offerPicks??={};
      item.offerPicks[store]=pick;
+     rememberProduct(item.name);
      delete choices[legacyChoiceKey(item,store)];
      const brand=genericBeer(item)&&beerBrand(offer);
      if(brand)choices.beerBrand=brand;
@@ -627,7 +628,10 @@ async function saveSharedPick(item,store,pick,button){
  button.disabled=true;
  try{
    await editor.change('offer',{id:item.id,store,pick});
-   if(sharedEditor===editor)finishOfferPick(item);
+   if(sharedEditor===editor){
+     if(pick)rememberProduct(item.name);
+     finishOfferPick(item);
+   }
  }catch{
    if(sharedEditor===editor){
      const note=offerDialog.open?$('offerError'):$('progress');
@@ -708,7 +712,7 @@ function add(){const name=$('newItem').value.trim();if(!name)return;
    existing.bought=false;
  }
  else items.push({id:(crypto.randomUUID?crypto.randomUUID():String(Date.now()+Math.random())),name,qty:1});
- rememberProduct(name);$('newItem').value='';renderSuggestions();persist();render()}
+ rememberProduct(name);$('newItem').value='';persist();render()}
 function modify(id,delta){if(sharedEditor)return editShared('quantity',{id,delta});items=items.map(i=>i.id===id?{...i,qty:Math.max(1,i.qty+delta)}:i);persist();render()}
 function remove(id){if(sharedEditor)return editShared('remove',{id});items=items.filter(i=>i.id!==id);delete offers[id];delete alternatives[id];delete upcoming[id];persist();render()}
 const couponSources={
@@ -1015,7 +1019,6 @@ function selectEditor(editor,rows){
  $('progress').textContent='';
  $('priceSettings').hidden=true;
  $('newItem').value='';
- renderSuggestions();
  render();
 }
 function openList(id){
@@ -1236,6 +1239,7 @@ function renderStoreProduct(item,store){
  return line;
 }
 function render(){
+ renderSuggestions();
  renderShoppingLists();
  const pending=pendingItems();
  $('listCount').textContent=pending.length;
@@ -1741,7 +1745,10 @@ function localNotebookPrices(){
  return [...history.values()].sort((a,b)=>String(b.date||'').localeCompare(String(a.date||'')));
 }
 let notebookAccount=null;
-window.addEventListener('wallet-account',event=>{notebookAccount=event.detail;});
+window.addEventListener('wallet-account',event=>{
+ notebookAccount=event.detail;
+ renderSuggestions();
+});
 function savePrices(imported,publish=true){
  if(notebookAccount)imported=imported.map(row=>({...row,notebookOwner:notebookAccount}));
  const latest=new Map();
@@ -1757,26 +1764,63 @@ function savePrices(imported,publish=true){
  if(publish)window.dispatchEvent(new CustomEvent('cn-notebook-save',{detail:imported}));
  renderSuggestions();
 }
-function rememberProduct(name){
- const key=normalize(name);
- const previous=preferences.find(product=>normalize(product.name)===key);
- preferences=[{name,count:(previous?.count||0)+1},...preferences.filter(product=>normalize(product.name)!==key)].slice(0,200);
- writeProfile(preferencesKey,preferences);
+function suggestionHistoryKey(){
+ const account=notebookAccount ? ':account:'+notebookAccount : '';
+ const list=sharedEditor ? ':shared:'+sharedEditor.id : '';
+ return preferencesKey+account+list;
 }
-const commonProducts=['Mleko','Trajno mleko 3,5 % 1 l','Sveže mleko','Kruh','Kajzerica','Jajca 10 kos','Maslo 250 g','Kečap','Paradižnik','Sladkor','Sladkor v prahu','Krušne drobtine','Ovseni kosmiči','Toaletni papir','Papirnate brisače','Prozorni lepilni trak','Pšenični zdrob','Grški jogurt 500 g','Poli narezek 150 g','Sir','Čips','Baterije AA','Planinski čaj','Hrenovke','Jabolka','Banane','Krompir','Pivo','Belo vino','Riž','Testenine','Moka','Kava','Mineralna voda','Sadna kaša','Plenice'];
+function rememberProduct(name){
+ const storage=suggestionHistoryKey();
+ const history=readProfile(storage,[]);
+ const key=productSearchKey(name);
+ const previous=history.find(product=>productSearchKey(product.name)===key);
+ const recent={name,count:(previous?.count||0)+1};
+ writeProfile(storage,[recent,...history.filter(product=>productSearchKey(product.name)!==key)].slice(0,200));
+}
+function closeSpelling(token,word){
+ if(!/^[a-z]{5,}$/.test(token)||!/^[a-z]+$/.test(word)||Math.abs(token.length-word.length)>1)return false;
+ let i=0;
+ while(i<token.length&&token[i]===word[i])i++;
+ if(token.length!==word.length){
+   const [longer,shorter]=token.length>word.length?[token,word]:[word,token];
+   return longer.slice(i+1)===shorter.slice(i);
+ }
+ return token.slice(i+1)===word.slice(i+1)||
+   (token[i]===word[i+1]&&token[i+1]===word[i]&&token.slice(i+2)===word.slice(i+2));
+}
+function suggestionScore(query,name){
+ if(!query)return 1;
+ const label=normalize(name);
+ if(label.startsWith(query))return 5;
+ const tokens=query.split(' ');
+ const names=[label,...listkAliases.spellings(productSearchKey(name)).map(normalize)];
+ if(names.some(text=>tokens.every(token=>text.includes(token))))return 4;
+ if(listkAliases.receiptSpellings(query).some(alias=>label.startsWith(normalize(alias)+' ')))return 3;
+ if(listkAliases.receiptMatches(query,label))return 3;
+ if(['pralni prasek','detergent','tekoci detergent'].includes(query)&&
+   /^(pralni prasek|tekoci detergent za perilo)/.test(label))return 2;
+ if(query.endsWith(' strucka')&&label.endsWith(' strucka'))return 2;
+ const words=names.flatMap(text=>text.split(' '));
+ if(tokens.every(token=>words.some(word=>word.startsWith(token)||closeSpelling(token,word))))return 2;
+ return 0;
+}
+const commonProducts=['Mleko','Trajno mleko 3,5 % 1 l','Sveže mleko','Kruh','Kajzerica','Jajca 10 kos','Maslo 250 g','Kečap','Paradižnik','Sladkor','Sladkor v prahu','Krušne drobtine','Ovseni kosmiči','Toaletni papir','Papirnate brisače','Prozorni lepilni trak','Pšenični zdrob','Grški jogurt 500 g','Poli narezek 150 g','Sir','Čips','Baterije AA','Planinski čaj','Hrenovke','Jabolka','Banane','Krompir','Pivo','Belo vino','Riž','Testenine','Moka','Kava','Mineralna voda','Sadna kaša','Plenice','Pšenična štručka','Sirova štručka','Pralni prašek','Tekoči detergent za perilo','Nutella'];
 function renderSuggestions(){
  const target=$('suggestions'),query=normalize($('newItem').value);
- const tokens=query.split(/\s+/).filter(Boolean);
  target.replaceChildren();
  const matches=new Map();
- const personal=[...preferences,...receiptHistory];
- for(const product of [...personal,...(query?commonProducts.map(name=>({name})):[])]){
-   const key=normalize(product.name);
-   const names=[key,...listkAliases.spellings(productSearchKey(product.name)).map(normalize)];
-   if(key&&key!==query&&names.some(name=>tokens.every(token=>name.includes(token)))&&!matches.has(key))matches.set(key,product);
+ const history=readProfile(suggestionHistoryKey(),[]);
+ const bought=items.filter(item=>item.bought);
+ const active=new Set(pendingItems().map(item=>productSearchKey(item.name)));
+ const receipts=sharedEditor?[]:receiptHistory.filter(row=>(row.notebookOwner||null)===notebookAccount);
+ const defaults=query?commonProducts.map(name=>({name})):[];
+ for(const product of [...history,...bought,...receipts,...defaults]){
+   const key=productSearchKey(product.name);
+   if(!key||matches.has(key)||(!query&&active.has(key)))continue;
+   const score=suggestionScore(query,product.name);
+   if(score)matches.set(key,{...product,score});
  }
- const ranked=[...matches.entries()].sort(([a,x],[b,y])=>
-   (y.count||0)-(x.count||0)||Number(b.startsWith(query))-Number(a.startsWith(query)));
+ const ranked=[...matches.entries()].sort(([,x],[,y])=>y.score-x.score||(y.count||0)-(x.count||0));
  $('suggestionPanel').hidden=!ranked.length;
  $('suggestionLabel').textContent=query?'Predlogi':'Pogosto dodano';
  for(const [,product] of ranked.slice(0,6)){
@@ -1811,7 +1855,6 @@ function switchProfile(id){
  choices=readProfile(choicesKey,{});
  favourites=new Set(readProfile(favouritesKey,[]));
  receiptHistory=readProfile(receiptKey,[]);
- preferences=readProfile(preferencesKey,[]);
  includeUnverified=readProfile(infoKey,false);
  offers={};alternatives={};upcoming={};sources={};sourcesByItem={};failures={};
  for(const store of STORES)delete couponSelections[store];
