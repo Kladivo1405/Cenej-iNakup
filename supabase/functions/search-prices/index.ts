@@ -236,7 +236,10 @@ function queryMatches(q:string,name:string,description="",weight="",brand=""):bo
    if(!/\b(?:aa|lr6|hr6|r6)\b/.test(battery)||/\b(?:gumbn\w*|cr\d{4})\b/.test(title))return false;
  }
  if(/^parmezan(?:\s+\d.*)?$/.test(requestedWords)&&/\b(?:namaz|salama|omaka|juha|prigrizek)\b/.test(title))return false;
- if(/mleko za telo|losjon|lotion|milo|lonec|robcki|kopel|sampon|balzam|krema|kozmet/.test(title))return false;
+ // Avoid incidental matches (e.g. body milk for milk), without blocking the requested product itself.
+ const nonFood=/\b(?:mleko za telo|losjon|lotion|milo|lonec|robcki|kopel|sampon|balzam|krema|kozmet\w*)\b/;
+ if(nonFood.test(title)&&!nonFood.test(requestedWords)&&!(/\bzobna pasta\b/.test(requestedWords)&&/\bzobna pasta\b/.test(title)))return false;
+ if(/^(?:sampon|sampon za lase)$/.test(requestedWords)&&/\b(?:avto\w*|pse|macke|psov|zivali|preproge)\b/.test(title))return false;
  const qt=productType(q),nt=productType(name);if(qt&&nt!==qt)return false;
  if(qt==="poli"&&poliForm(q)&&poliForm(name)!==poliForm(q))return false;
  if(qt==="laundry"&&detergentForm(q)&&detergentForm(name,weight||description)!==detergentForm(q))return false;
