@@ -71,7 +71,7 @@ const extras=(()=>{
  }
  async function alerts(){
    const area=$('saleAlerts');area.replaceChildren();
-   const stars=[...favourites].flatMap(id=>{try{const a=JSON.parse(id);return Array.isArray(a)&&a[1]?[a]:[]}catch{return []}});
+   const stars=favouriteProducts().map(p=>[p.store,p.name,p.brand,p.unit].map(normalize));
    const shops=[...new Set(stars.map(a=>a[0]))];
    if(!shops.length)return;
    const box=el('details'),head=el('summary','★ Preverjam akcije …');box.append(head);area.append(box);
@@ -208,6 +208,64 @@ const extras=(()=>{
      persist();close();location.hash='listek';render();
    },'primary');
    body.append(addAll);
+ }
+ function showStars(){
+   const body=panel('Priljubljeni','stars'),revision=editorRevision;
+   const products=favouriteProducts();
+   const filters=el('div',null,'star-filters');
+   const search=el('input'),store=el('select'),list=el('div'),status=el('small');
+   search.type='search';search.placeholder='Poišči izdelek';
+   search.setAttribute('aria-label','Poišči priljubljeni izdelek');
+   store.setAttribute('aria-label','Filtriraj po trgovcu');
+   store.add(new Option('Vsi trgovci',''));
+   for(const shop of STORES)if(products.some(p=>p.store===shop))store.add(new Option(shop,shop));
+   filters.append(search,store);
+   status.setAttribute('role','status');
+   body.append(el('small','Dodajaš na '+(sharedEditor?'skupni listek »':'listek »')+(sharedEditor?.name||activeList().name)+'«'),filters,status,list);
+   function draw(){
+     const q=normalize(search.value);
+     list.replaceChildren();
+     for(const product of products){
+       const {id,name,brand,unit,lidl_variant:variant}=product;
+       if(!favourites.has(id)||store.value&&store.value!==product.store)continue;
+       if(!normalize([name,brand,unit,variant,product.store].join(' ')).includes(q))continue;
+       const row=el('article',null,'star-row'),logo=el('img');
+       logo.src=storeLogos[product.store];logo.alt='';logo.referrerPolicy='no-referrer';
+       logo.onerror=()=>logo.hidden=true;
+       const info=el('div');
+       info.append(el('strong',name),el('small',[product.store,brand,unit,variant].filter(Boolean).join(' · ')));
+       const remove=button('★',()=>{
+         try{setFavourite(id,null)}catch{status.textContent='Spremembe ni bilo mogoče shraniti.';return;}
+         status.replaceChildren(document.createTextNode('Odstranjeno. '),button('Razveljavi',()=>{
+           try{setFavourite(id,product)}catch{status.textContent='Spremembe ni bilo mogoče shraniti.';return;}
+           status.replaceChildren();draw();render();
+         }));
+         draw();render();
+       },'light');
+       remove.setAttribute('aria-label','Odstrani iz priljubljenih: '+name);
+       const label=[name,brand,variant].filter((v,i)=>v&&(!i||!normalize(name).includes(normalize(v)))).join(' ');
+       const suffix=unit&&!amount(name)&&!normalize(name).includes(normalize(unit))?' '+unit:'';
+       const entry=label.slice(0,100-suffix.length).trim()+suffix;
+       const added=pendingItems().some(i=>normalize(i.name)===normalize(entry));
+       const add=button(added?'Na listku':'+ Na listek',async()=>{
+         if(editorRevision!==revision){close();return;}
+         add.disabled=true;
+         if(sharedEditor){
+           const ok=await editShared('add',{name:entry});
+           if(revision!==editorRevision)return;
+           if(!ok){status.textContent='Dodajanje ni uspelo. Poskusi znova.';add.disabled=false;return;}
+           rememberProduct(entry);
+         }else addPersonalProduct(entry);
+         status.textContent='Dodano · '+entry;
+         draw();render();
+       },added?'light':'primary');
+       add.disabled=added;
+       row.append(logo,info,remove,add);list.append(row);
+     }
+     if(!list.children.length)list.append(el('p',favourites.size?'Ni zadetkov. Poskusi drug filter.':'Pri primerjavi ponudb pritisni ☆ ob izdelku, da ga shraniš sem.'));
+   }
+   search.oninput=store.onchange=draw;
+   draw();
  }
  function chooseShop(){
    const body=panel('V trgovini','choose');
@@ -384,10 +442,12 @@ const extras=(()=>{
    }catch{if(valid())pending.textContent='Primerjava trenutno ni na voljo. Poskusi znova v analitiki.'}
  }
  function update(){
+   for(const id of ['homeStars','listStars'])$(id).textContent='★ Priljubljeni ('+favourites.size+')';
    if(!$('overviewView').hidden)home();
    if(mode==='shopping')drawShop();
  }
  function setup(){
+   $('homeStars').onclick=$('listStars').onclick=showStars;
    $('weekly').onclick=$('homeWeekly').onclick=weekly;
    $('quick').onclick=quick;$('shopNow').onclick=chooseShop;
    $('homeReceipt').onclick=receipt;

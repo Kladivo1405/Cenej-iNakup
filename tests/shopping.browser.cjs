@@ -61,6 +61,18 @@ const server=createServer((req,res)=>{
  assert.equal(await page.evaluate(()=>pendingItems().length),2);
  await click('#quick');await page.locator('#toolsBody button').filter({hasText:'Naloži račun'}).click();
  assert(await page.locator('#receiptStore').isVisible());
+ await click('#overviewTab');
+ await click('#homeStars');
+ assert.match(await text('.star-row'),/Nutella/);
+ await page.fill('.star-filters input','mleko');
+ assert.equal(await page.locator('.star-row').count(),0);
+ await page.fill('.star-filters input','');
+ await page.selectOption('.star-filters select','Spar');
+ await click('.star-row .primary');
+ assert.equal(await page.evaluate(()=>items.at(-1).name),'Nutella ferrero 400 g');
+ await page.evaluate(()=>remove(items.at(-1).id));
+ await click('#toolsClose');
+ await click('#listTab');
  await page.evaluate(()=>{
    const mock={id:'shared',name:'Skupaj',change:async(action,args)=>{
      if(action==='check')items.find(i=>i.id===args.id).bought=args.bought;

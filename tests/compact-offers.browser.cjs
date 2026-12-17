@@ -52,6 +52,26 @@ const server=createServer((req,res)=>{
  assert.equal(await page.locator('#offerGroups .favourite-star[aria-pressed=true]').count(),1);
  await page.click('#offerClose');
  assert.equal(await page.locator('#offerDialog').isVisible(),false);
+ await page.locator('#listTab').click();
+ await page.evaluate(()=>{sharedEditor.change=async(op,{name})=>{
+   if(op==='add')items.push({id:'b',name,qty:1});
+ }});
+ await page.locator('#listStars').click();
+ const saved=page.locator('.star-row');
+ assert.equal(await saved.count(),1);
+ assert.match(await saved.innerText(),/ŠAMPON/);
+ await saved.locator('.primary').click();
+ assert.match(await saved.innerText(),/Na listku/);
+ assert.equal(await page.evaluate(()=>items.length),2);
+ await page.locator('#toolsClose').click();
+ await page.reload();
+ await page.locator('#listStars').click();
+ assert.match(await saved.innerText(),/ŠAMPON/);
+ await saved.locator('button').first().click();
+ assert.equal(await saved.count(),0);
+ await page.getByText('Razveljavi').click();
+ assert.equal(await saved.count(),1);
+ await page.locator('#toolsClose').click();
  console.log('Mobile comparison PASS');
  }finally{await browser.close();server.close()}
 })()

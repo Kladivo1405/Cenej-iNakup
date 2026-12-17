@@ -27,3 +27,12 @@
 #storeNav .rank{color:var(--green);font-weight:bold;font-size:13px}
 #budgetBox input{max-width:145px}
 #listView,#overviewView,#pricesView{padding-bottom:58px}
+.saved-stars{color:var(--green)}
+.star-filters{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}
+.star-filters input{flex:2 1 150px}
+.star-filters select{flex:1 1 120px}
+.star-row{display:grid;grid-template-columns:36px minmax(0,1fr) 44px;align-items:start;gap:10px;padding:14px 0;border-bottom:1px solid var(--line)}
+.star-row img{width:36px;height:36px;object-fit:contain;background:white;padding:3px;border-radius:8px}
+.star-row div{grid-column:2}
+.star-row button:first-of-type{grid-column:3;color:var(--green);font-size:21px;padding:6px;min-height:44px}
+.star-row button:last-child{grid-column:2/4;min-height:44px}
