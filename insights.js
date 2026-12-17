@@ -290,4 +290,3 @@ const insights=(()=>{
   }
   return {shareNames,aliases,suggest,remember,preference,learned,load,split,showSplit,lights,setup,predictions};
 })();
-
