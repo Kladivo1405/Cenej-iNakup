@@ -277,7 +277,7 @@ function renderOfferPicker(item,store,line,rows){
  const button=document.createElement('button');
  button.className='soft offer-open';
  button.type='button';
- button.textContent='Primerjaj ponudbe ('+rows.length+')';
+ button.textContent=rows.length?'Primerjaj ponudbe ('+rows.length+')':'Shranjena izbira';
  button.dataset.offerItem=item.id;
  button.setAttribute('aria-haspopup','dialog');
  button.onclick=()=>openOfferPicker(item,store,rows,button);
@@ -645,7 +645,18 @@ async function saveSharedPick(item,store,pick,button){
 }
 function priceFromSavedPick(pick,item){
  const today=couponDay.format(new Date());
- if(pick.ends&&pick.ends<today)return null;
+ if(pick.ends&&pick.ends<today){
+   const regular=numericPrice({price:pick.regular_price});
+   const price=regular??numericPrice(pick);
+   if(price===null)return null;
+   const ended=new Date(pick.ends+'T12:00:00Z').toLocaleDateString('sl-SI');
+   const condition=pick.minimum_qty?' pri nakupu vsaj '+pick.minimum_qty+' kosov':'';
+   const label=regular?'Zadnja znana redna cena':(pick.plus?'Prejšnja cena z Lidl Plus':'Prejšnja cena')+condition;
+   return {store:pick.store,name:pick.name,brand:pick.brand,unit:pick.unit,price,
+     sharedPick:Boolean(sharedEditor),lastKnown:true,checked_at:pick.checked_at,
+     expiredNote:label+' · ponudba je potekla '+ended+' · ocena',
+     price_status:'unverified',eligible_for_basket:false};
+ }
  const meetsMinimum=!pick.minimum_qty||item.qty>=pick.minimum_qty;
  if(!meetsMinimum&&(pick.plus||!pick.regular_price))return null;
  return {store:pick.store,name:pick.name,brand:pick.brand,unit:pick.unit,price:Number(meetsMinimum?pick.price:pick.regular_price),
@@ -658,6 +669,19 @@ function selected(item,store){
  if(choices[exclusionKey(item,store)])return null;
  const pick=savedPick(item,store);
  if(pick){
+   const today=couponDay.format(new Date());
+   if(pick.ends&&pick.ends<today){
+     for(const offer of offerRows(item,store)){
+       if(offer.lastKnown||offer.member_price||offer.coupon_condition||offer.price_status==='upcoming')continue;
+       if((offer.available_from||offer.price_valid_from||'').slice(0,10)>today)continue;
+       if((offer.available_until||offer.price_valid_until||'9999-12-31').slice(0,10)<today)continue;
+       if(normalize(nameOf(offer))!==normalize(pick.name)||normalize(brandOf(offer))!==normalize(pick.brand)||
+          normalize(offer.unit)!==normalize(pick.unit))continue;
+       const price=offerForQuantity(offer,item);
+       if(price)return {...price,sharedPick:Boolean(sharedEditor)};
+     }
+     return priceFromSavedPick(pick,item);
+   }
    if(!sharedEditor){
      const rows=offerRows(item,store);
      const exact=rows.find(o=>datedOfferId(o)===pick.offer_key);
@@ -792,7 +816,7 @@ function couponAllowed(coupon,offer){
 function couponChoices(coupon,rows,complete){
  const today=couponDay.format(new Date());
  if(rows.some(({offer})=>(offer.available_from||offer.price_valid_from||'').slice(0,10)>today))return [];
- const rowsEligible=rows.filter(({offer})=>(coupon.kind==='basket'||!offer.member_price)&&couponAllowed(coupon,offer)&&(offer.available_from||offer.price_valid_from||'').slice(0,10)<=today&&!offer.lidl_plus_selected);
+ const rowsEligible=rows.filter(({offer})=>!offer.expiredNote&&(coupon.kind==='basket'||!offer.member_price)&&couponAllowed(coupon,offer)&&(offer.available_from||offer.price_valid_from||'').slice(0,10)<=today&&!offer.lidl_plus_selected);
  const eligible=rowsEligible.reduce((total,row)=>total+row.cents*row.item.qty,0);
  const threshold=Math.round(coupon.minimum*100);
  if(coupon.kind==='item'){
@@ -1183,7 +1207,7 @@ function renderStoreProduct(item,store){
  line.className='line';
  if(offer){
    const unitPrice=quantityPrice(offer);
-   const status=(offer.available_from||offer.price_valid_from||'').slice(0,10)>couponDay.format(new Date())?'Napovedana cena'+(offer.lidl_plus_selected?' z Lidl Plus':''):offer.lidl_plus_selected?'Lidl Plus · '+lidlPlusDates(offer.lidl_plus)
+   const status=offer.expiredNote?offer.expiredNote:(offer.available_from||offer.price_valid_from||'').slice(0,10)>couponDay.format(new Date())?'Napovedana cena'+(offer.lidl_plus_selected?' z Lidl Plus':''):offer.lidl_plus_selected?'Lidl Plus · '+lidlPlusDates(offer.lidl_plus)
      :offer.eligible_for_basket===true?'✓ Potrjena ponudba'
      :offer.lastKnown?'Zadnja znana cena · preveri razpoložljivost'
      :offer.price_status==='current'?'Aktualna ponudba – informativno':'⚠ Nepotrjena cena – informativno';
