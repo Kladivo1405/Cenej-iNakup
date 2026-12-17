@@ -9,7 +9,7 @@ const storeLogos={
  Eurospin:'https://www.eurospin.si/wp-content/uploads/cropped-001_Eurospin_Logo_1200x1200px-192x192.jpg'
 };
 let openStore=null;
-const $=id=>document.getElementById(id),money=n=>new Intl.NumberFormat('sl-SI',{style:'currency',currency:'EUR'}).format(n);
+const $=id=>document.getElementById(id),money=new Intl.NumberFormat('sl-SI',{style:'currency',currency:'EUR'}).format;
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const read=(k,f)=>{try{return JSON.parse(localStorage.getItem(k))??f}catch{return f}};
 const profilesKey='cn_profiles_v1',activeProfileKey='cn_active_profile_v1';
@@ -97,7 +97,7 @@ function alternativesFor(item,store){
 }
 function archiveRows(item,store){
  const names=[item.name,receiptName(item.name)];
- return [...publicPrices.filter(row=>(names.some(name=>listkAliases.receiptMatches(name,row.name))||insights.learned(item.name,row.name,store)||row.families?.includes(productSearchKey(item.name)))&&isComparable(item,row)),...(retailerArchive.get(item.name)||[])].filter(row=>storeOf(row)===store);
+ return [...publicPrices.filter(row=>row.store===store&&(names.some(name=>listkAliases.receiptMatches(name,row.name))||insights.learned(item.name,row.name,store)||row.families?.includes(productSearchKey(item.name)))&&isComparable(item,row)),...(retailerArchive.get(item.name)||[])].filter(row=>storeOf(row)===store);
 }
 const leafletMatches = new Map();
 const sparPlusCoffee={
@@ -995,7 +995,7 @@ function showView(focus=false){
  $('overviewTools').hidden=view!=='overview';
  if(view==='overview'||view==='list')$(view==='overview'?'overviewReceipt':'listReceipt').append($('receiptPanel'));
  if(view==='analytics')spending.render();
- if(view==='list')schedulePreview();
+ if(view==='list'||view==='overview')render();
  if(view==='prices'){
    render();
    void loadManualPrices();
@@ -1267,11 +1267,14 @@ function renderStoreProduct(item,store){
  return line;
 }
 function render(){
- renderSuggestions();
+ const onList=!$('listView').hidden,onPrices=!$('pricesView').hidden;
+ if(onList)renderSuggestions();
+ else if(onPrices)insights.load();
  renderShoppingLists();
  const pending=pendingItems();
  $('listCount').textContent=pending.length;
  $('listCount').hidden=!pending.length;
+ if(!onList&&!onPrices)return;
  $('priceEmpty').textContent=items.length?'Vsi izdelki na tem seznamu so označeni kot kupljeni.':'Najprej dodaj izdelke na listek.';
  $('priceEmpty').hidden=Boolean(pending.length);
  $('priceSummary').hidden=!pending.length;
@@ -1281,6 +1284,7 @@ function render(){
  $('refresh').textContent=pending.length===items.length?'Poišči cene':'Poišči cene za preostale';
  $('refreshPrices').disabled=busy||!pending.length;
  $('refreshPrices').textContent=busy?'Preverjam cene …':'Poišči cene';
+ if(onList){
  const list=$('list');
  list.replaceChildren();
  if(!items.length)list.innerHTML='<p class="muted">Dodaj prvi izdelek.</p>';
@@ -1303,6 +1307,7 @@ function render(){
    div.querySelector('[data-act=remove]').onclick=()=>remove(i.id);
    list.append(div);
  }
+}
 couponRenderDay=couponDay.format(new Date());
 const results=STORES.map(store=>calc(store,couponRenderDay)),complete=results.filter(x=>!x.missing.length&&!x.excluded.length&&pending.length),confirmed=complete.filter(x=>!x.unverified.length&&!x.discount),winner=[...confirmed].sort((a,b)=>a.total-b.total)[0],infoWinner=[...complete].sort((a,b)=>a.total-b.total)[0];$('winner').textContent=winner?winner.store+' · '+money(winner.total):'—';$('winnerNote').textContent=winner?'Najcenejša popolna košarica s potrjenimi cenami.':'Nobena trgovina nima potrjenih cen za vse izdelke.';let info=$('infoSummary');if(info){info.textContent=(infoWinner||results.some(r=>r.discount))?(infoWinner?'Informativno najcenejša: '+infoWinner.store+' · '+money(infoWinner.total)+(infoWinner.discount?' (ocena s kuponom)':infoWinner.unverified.length?' (vključuje nepotrjene cene)':''):'Ni popolne informativne košarice.'):'Za primerjavo celotnega listka potrebuje trgovina ceno za vsako postavko.'}
 insights.showSplit(results,pending);
@@ -1318,7 +1323,8 @@ if(pending.length){
    badge.onclick=()=>{openStore=infoWinner.store;location.hash='cene';render()};
  }else badge.textContent=checking?'Iščem cene za celoten listek …':'Nobena trgovina nima cen za vse preostale izdelke.';
 }
-if(!$('listView').hidden||!$('pricesView').hidden)schedulePreview();
+schedulePreview();
+if(!onPrices)return;
 renderStoreNavigation(results);
 const root=$('stores');root.replaceChildren();for(const r of results.filter(result=>result.store===openStore)){const card=document.createElement('section');card.className='card store';const head=document.createElement('div');head.className='storehead';head.innerHTML=`<h2>${esc(r.store)}</h2>${winner&&winner.store===r.store?'<span class="pill">Najcenejša potrjena</span>':r.missing.length?`<span class="warn">⚠ ${r.missing.length} manjka</span>`:''}`;card.append(head);
 for(const item of pending)card.append(renderStoreProduct(item,r.store));
@@ -1485,11 +1491,24 @@ function knownPrice(row){
 function receiptName(text){
  return normalize(text.replace(/\s+\d+(?:[,.]\d+)?\s*(?:kg|g|ml|cl|dl|l|kos(?:ov|i|a)?|kom)$/i,'')).replace(/\s+/g,' ');
 }
+// Preserve receipt order and package checks, including negative matches.
+let receiptCache={};
 function importedPrice(item,store){
+ const revision=insights.revision();
+ if(receiptCache.rows!==receiptHistory||receiptCache.revision!==revision)
+   receiptCache={rows:receiptHistory,revision,matches:new Map()};
+ const key=JSON.stringify([item.name,store]);
+ if(receiptCache.matches.has(key))return receiptCache.matches.get(key);
+ const price=findReceiptPrice(item,store);
+ receiptCache.matches.set(key,price);
+ return price;
+}
+function findReceiptPrice(item,store){
+ const name=receiptName(item.name);
  const requested=amount(item.name);
  const row=receiptHistory.find(row=>{
    if(row.store!==store)return false;
-   if(!listkAliases.receiptMatches(receiptName(item.name),receiptName(row.name))&&
+   if(!listkAliases.receiptMatches(name,receiptName(row.name))&&
       !insights.learned(item.name,row.name,store))return false;
    if(!requested)return true;
    const size=amount(row.unit);
@@ -1799,7 +1818,7 @@ function localNotebookPrices(){
 let notebookAccount=null;
 window.addEventListener('wallet-account',event=>{
  notebookAccount=event.detail;
- renderSuggestions();
+ if(!$('pricesView').hidden)render();else renderSuggestions();
 });
 function savePrices(imported,publish=true){
  if(notebookAccount)imported=imported.map(row=>({...row,notebookOwner:notebookAccount}));
@@ -1858,6 +1877,7 @@ function suggestionScore(query,name){
 }
 const commonProducts=['Mleko','Trajno mleko 3,5 % 1 l','Sveže mleko','Kruh','Kajzerica','Jajca 10 kos','Maslo 250 g','Kečap','Paradižnik','Sladkor','Sladkor v prahu','Krušne drobtine','Ovseni kosmiči','Toaletni papir','Papirnate brisače','Prozorni lepilni trak','Pšenični zdrob','Grški jogurt 500 g','Poli narezek 150 g','Sir','Čips','Baterije AA','Planinski čaj','Hrenovke','Jabolka','Banane','Krompir','Pivo','Belo vino','Riž','Testenine','Moka','Kava','Mineralna voda','Sadna kaša','Plenice','Pšenična štručka','Sirova štručka','Pralni prašek','Tekoči detergent za perilo','Nutella'];
 function renderSuggestions(){
+ if($('listView').hidden)return;
  const target=$('suggestions'),query=normalize($('newItem').value);
  target.replaceChildren();
  const matches=new Map();
@@ -2004,4 +2024,4 @@ if(savedConnectionKey&&!isPublicSupabaseKey(savedConnectionKey)){
  $('sbkey').value=savedConnectionKey;
  $('configState').textContent='Shranjena povezava je bila naložena.';
 }
-render();
+if($('overviewView').hidden&&$('listView').hidden&&$('pricesView').hidden)render();
