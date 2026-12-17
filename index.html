@@ -57,7 +57,7 @@ input::placeholder{color:#a4b0a6}
 .store-tile{background:#19211c;color:#edf5ee}
 .store-tile:hover,.store-tile[aria-expanded="true"]{background:#263a2a}
 .store-tile:focus-visible{outline-color:var(--green)}
-.app-nav{position:fixed;top:auto;bottom:0;left:50%;transform:translateX(-50%);width:min(100%,820px);grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;margin:0;padding:7px 9px calc(7px + env(safe-area-inset-bottom));background:#1a231d;border-radius:18px 18px 0 0;z-index:3}
+.app-nav{position:fixed;top:auto;bottom:0;left:50%;transform:translateX(-50%);width:min(100%,820px);grid-template-columns:repeat(5,minmax(0,1fr));gap:4px;margin:0;padding:7px 9px calc(7px + env(safe-area-inset-bottom));background:#1a231d;border-radius:18px 18px 0 0;z-index:3}
 .app-nav a{color:#cfdbd0;min-height:49px}
 .app-nav a[aria-current]{background:#304c32;color:#c7ff9f}
 .list-page-heading{display:flex;justify-content:space-between;align-items:center;gap:10px;margin:4px 0 15px}
@@ -168,12 +168,24 @@ input::placeholder{color:#a4b0a6}
  #offerGroups .product-pick{font-size:14px;width:100%}
 }
 @media(max-height:460px){#offerDialog .picker-head{position:static}}
+@media(max-width:500px){
+ .app-nav{gap:2px;padding-inline:4px}
+ .app-nav a{font-size:clamp(12px,3.55vw,15px)}
+ #listTab{flex-direction:column;gap:0}
+}
+#recipeView form:not([hidden]),#recipeInputs{display:grid;gap:14px;min-width:0}
+#recipeView :is(input:not([type=checkbox]),textarea,select){width:100%;min-width:0;margin-top:5px}
+#recipeView textarea{background:#101712;color:inherit;font:inherit;border:1px solid #536459;border-radius:10px;padding:10px}
+.recipe-row{display:grid;grid-template-columns:30px minmax(0,1fr) minmax(72px,28%);align-items:center;gap:6px;padding-block:4px}
+.recipe-row input{padding-inline:6px}
+.recipe-row:has(:not(:checked)[type=checkbox]) input:not([type=checkbox]){opacity:.55}
 </style><link rel="stylesheet" href="./extras.css?v=2"></head><body><header><div><h1 class="brand-mark">Listk</h1></div></header><main>
 <nav class="app-nav" aria-label="Pogledi aplikacije">
  <a href="#seznami" id="overviewTab" aria-current="page">Seznami</a>
  <a href="#listek" id="listTab">Listek <span id="listCount" hidden></span></a>
  <a href="#cene" id="pricesTab">Cene</a>
  <a href="#kartice" id="cardsTab">Kartice</a>
+ <a href="#recept" id="recipeTab">Recept</a>
 </nav>
 <section id="overviewView" aria-labelledby="overviewHeading">
  <section class="card" aria-labelledby="accountHeading"><h2 id="accountHeading">Moj račun</h2>
@@ -272,6 +284,27 @@ input::placeholder{color:#a4b0a6}
 </section>
 <div id="overviewTools">
 <details class="card" id="connectionSettings" hidden><summary>Povezava s Supabase</summary><p class="muted">Če si povezavo že shranil v prejšnji različici, ostane shranjena v istem brskalniku. Uporabi samo publishable/anon ključ, nikoli secret ali service_role ključa.</p><div class="config"><input id="sburl" placeholder="https://projekt.supabase.co" aria-label="Supabase URL"><input id="sbkey" placeholder="Publishable / anon key" aria-label="Supabase ključ"><button class="soft" id="save">Shrani</button></div><p class="status" id="configState"></p><details><summary>Stanje virov</summary><div class="source" id="sources">Še ni iskanja.</div></details></details></div>
+<section id="recipeView" aria-labelledby="recipeHeading" hidden>
+ <h2 id="recipeHeading" tabindex="-1">Iz recepta na listek</h2>
+ <form id="recipeSource" class="card">
+  <label>Vir recepta<select id="recipeMode"><option value="image">Fotografija ali posnetek zaslona</option><option value="url">Povezava do recepta</option><option value="text">Besedilo recepta</option></select></label>
+  <div id="recipeInputs">
+   <label>Slika sestavin<input type="file" id="recipeImage" accept="image/*" required></label>
+   <label hidden>Povezava<input type="url" id="recipeUrl" placeholder="https://okusno.je/…" maxlength="2048" required disabled><small>Podprti so med drugim Okusno.je, Kulinarika.net, Midva kuhava in Leaneen. Za druge strani lahko prilepiš besedilo.</small></label>
+   <label hidden>Besedilo<textarea id="recipeText" rows="7" placeholder="250 g moke&#10;2 jajci&#10;3 dl mleka" maxlength="20000" required disabled></textarea></label>
+  </div>
+  <small>Za branje se prijavi. Izbrano sliko ali besedilo recepta bo obdelal OpenAI. Uporablja se ista dnevna omejitev kot pri branju računov z AI.</small>
+  <button class="primary">Preberi sestavine</button>
+ </form>
+ <p role="status" id="recipeStatus"></p>
+ <form id="recipeReview" class="card" hidden>
+  <label>Ime novega osebnega listka<input id="recipeTitle" maxlength="80" required></label>
+  <small>Preveri imena in količine. Odkljukaj, kar že imaš. Količine ostanejo kot opombe. Primerjava začne z enim pakiranjem na izdelek.</small>
+  <div id="recipeRows"></div>
+  <button class="primary">Ustvari listek in primerjaj cene</button>
+  <button type="button" class="light" id="recipeBack">Nazaj na recept</button>
+ </form>
+</section>
 <section id="cardsView" aria-labelledby="cardsHeading" hidden>
  <h2 id="cardsHeading" tabindex="-1">Moje kartice</h2>
  <p>Izberi trgovca. S fotografije ali posnetka zaslona se na tej napravi shrani samo koda.</p>
@@ -320,4 +353,4 @@ input::placeholder{color:#a4b0a6}
 <button class="primary" type="button" id="quick" aria-label="Hitro dodaj">+</button>
 <dialog id="toolsDialog" class="offer-dialog" aria-labelledby="toolsHeading">
 <div class="picker-head row"><h2 id="toolsHeading"></h2><button class="light" id="toolsClose">Zapri</button></div><div id="toolsBody"></div></dialog>
-<script src="./vendor/supabase/supabase.js"></script><script src="./leaflet-kw49.js"></script><script src="./supabase/functions/search-prices/product-aliases.js?v=5"></script><script src="./spending-groups.js?v=1"></script><script src="./extras.js?v=2"></script><script src="./spending.js?v=9"></script><script src="./insights.js?v=3"></script><script src="./app.js?v=0.48"></script><script src="./wallet.js?v=2"></script><script type="module" src="./shared-lists.js?v=0.39"></script><script type="module" src="./price-notebook.js?v=0.39"></script></body></html>
+<script src="./vendor/supabase/supabase.js"></script><script src="./leaflet-kw49.js"></script><script src="./supabase/functions/search-prices/product-aliases.js?v=5"></script><script src="./spending-groups.js?v=1"></script><script src="./extras.js?v=3"></script><script src="./spending.js?v=9"></script><script src="./insights.js?v=3"></script><script src="./app.js?v=0.49"></script><script src="./recipe.js?v=1"></script><script src="./wallet.js?v=2"></script><script type="module" src="./shared-lists.js?v=0.39"></script><script type="module" src="./price-notebook.js?v=0.39"></script></body></html>
