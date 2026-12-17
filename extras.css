@@ -1,0 +1,29 @@
+#pulse{background:linear-gradient(125deg,#203f30,#19251f);border-color:#406047}
+#pulse strong,.big-amount{display:block;color:var(--green);font-size:clamp(1.7rem,6vw,2.4rem);letter-spacing:-.04em;margin:.2rem 0}
+#pulse p,#budgetBox p,#spNotes p{margin:8px 0}
+#pulse progress,#budgetBox progress{accent-color:var(--green);width:100%;height:10px}
+.tool-actions{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}
+.tool-actions>*{flex:auto}
+#quick{position:fixed;z-index:3;bottom:calc(87px + env(safe-area-inset-bottom));right:max(15px,50% - 385px);width:52px;height:52px;padding:0;border-radius:50%;font-size:30px;box-shadow:0 6px 24px #0007}
+#toolsBody{padding:16px;overflow-wrap:anywhere}
+#toolsBody button,#storeNav button{white-space:normal}
+#toolsBody .shop-check,#toolsBody .weekly-check{display:flex;align-items:center;gap:12px;font-size:1.04rem;min-height:54px;padding:10px 0;border-bottom:1px solid var(--line)}
+#toolsBody input[type=checkbox]{width:26px;height:26px;accent-color:var(--green);flex:none}
+#toolsBody .shop-check span{flex:1}
+#toolsBody small,#pulse small,#spNotes small,#saleAlerts small{display:block;line-height:1.45;color:#bacbbf}
+#toolsBody .done span{text-decoration:line-through;opacity:.65}
+#toolsBody .store-choice{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px}
+#toolsBody .store-choice button{padding:10px 2px;font-size:14px}
+#toolsBody .store-choice img{display:block;margin:0 auto 6px;width:38px;height:38px;object-fit:contain}
+#toolsBody svg{width:100%;display:block;background:#101914;border-radius:14px;margin:10px 0}
+#toolsBody .basket-head{position:sticky;top:0;background:#19211c;padding:8px 0}
+#toolsBody .row{flex-wrap:wrap}
+#toolsBody details,#saleAlerts details{margin:12px 0}
+#toolsBody summary,#saleAlerts summary{cursor:pointer}
+#saleAlerts a{display:block;margin:10px 0}
+#spReceipts .line{flex-wrap:wrap}
+#spReceipts .line span{flex:1 1 100%}
+#storeNav .first-place{border-color:var(--green)}
+#storeNav .rank{color:var(--green);font-weight:bold;font-size:13px}
+#budgetBox input{max-width:145px}
+#listView,#overviewView,#pricesView{padding-bottom:58px}

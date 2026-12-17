@@ -39,6 +39,9 @@ const spending=(()=>{
     unit.add(new Option('kos','kos'));unit.add(new Option('kg','kg'));unit.value=data.receiptByWeight?'kg':'kos';
     const paid=field(controls,'Znesek vrstice po popustu (€)',document.createElement('input'));
     paid.inputMode='decimal';paid.className='sp-line-paid';paid.value=data.linePaid??data.receiptValues?.[3]??'';
+    const discount=field(controls,'Popust na postavko (€)',document.createElement('input'));
+    discount.className='sp-discount';discount.inputMode='decimal';
+    discount.value=data.savedCents!=null?(data.savedCents/100).toFixed(2):data.receiptValues?.[2]??data.receiptDetail?.match(/Popust na računu: ([0-9,.]+)/)?.[1]??'';
     const group=field(controls,'Skupina izdelka',document.createElement('select'));group.className='sp-group';
     group.add(new Option('Samodejno',''));categories.forEach(c=>group.add(new Option(c,c)));
     const family=field(controls,'Skupni naziv za analitiko in iskanje',document.createElement('input'));
@@ -73,7 +76,11 @@ const spending=(()=>{
       if(!name||!Number.isFinite(paid)||paid<0||rawQty.trim()&&(!Number.isFinite(qty)||qty<=0||unit==='kos'&&!Number.isInteger(qty))){
         row.querySelector('details').open=true;throw Error('Preveri naziv, količino in plačani znesek postavke za analitiko.');
       }
-      lines.push({name,productFamily:row.querySelector('.sp-family').value.trim(),qty:Number.isFinite(qty)?qty:null,unit,cents:Math.round(paid*100),category:row.querySelector('.sp-group').value||groupFor(name)});
+      const discount=row.querySelector('.sp-discount').value.trim();
+      const savedCents=discount?Math.round(num(discount)*100):null;
+      if(discount&&(!Number.isSafeInteger(savedCents)||savedCents<0))throw Error('Preveri znesek popusta.');
+      const pack=row.querySelectorAll('input')[2].value.trim();
+      lines.push({name,pack,savedCents,productFamily:row.querySelector('.sp-family').value.trim(),qty:Number.isFinite(qty)?qty:null,unit,cents:Math.round(paid*100),category:row.querySelector('.sp-group').value||groupFor(name)});
     }
     const total=num(totalText),hasTotal=totalText.trim()!=='';
     if(hasTotal&&(!Number.isFinite(total)||total<0))throw Error('Preveri končni znesek računa.');
@@ -102,6 +109,7 @@ const spending=(()=>{
     insights.load(true);
     renderSuggestions();
     $('spMonth').value=date.slice(0,7);
+    extras.afterSave({store,date,cents,hasTotal,lines});
     return message;
   }
   const monthLabel=m=>new Intl.DateTimeFormat('sl-SI',{month:'short',year:'numeric'}).format(new Date(m+'-15T12:00:00'));
@@ -216,6 +224,7 @@ const spending=(()=>{
     if(!target||records.length)lastScope=scope()+target;
     const month=input.value, receipts=records.filter(r=>r.date.startsWith(month)),lines=receipts.flatMap(r=>r.lines);
     const eur=cents=>money(cents/100),total=receipts.reduce((s,r)=>s+r.cents,0);
+    extras.analytics(records,month,target,receipts,total);
     $('spTotal').textContent=receipts.length?eur(total):'—';
     const partial=receipts.filter(r=>!r.hasTotal).length;
     $('spCoverage').textContent=receipts.length?'Število računov: '+receipts.length+(partial?' · Seštevek postavk namesto končnega zneska na '+partial+' računih.':''):'Za izbrani mesec še ni shranjenih računov.';
@@ -254,7 +263,7 @@ const spending=(()=>{
       row.className='row line';label.textContent=dateFormat.format(new Date(receipt.date+'T12:00:00'))+' · '+receipt.store+' · '+eur(receipt.cents);
       remove.type='button';remove.className='light';remove.textContent='Odstrani';
       remove.onclick=()=>{if(confirm('Odstrani ta račun iz osebne analitike?')){localStorage.removeItem(receipt.key);localCache=null;insights.load(true);renderSuggestions();render();}};
-      row.append(label);if(!target)row.append(remove);list.append(row);
+      row.append(label,extras.compareButton(receipt));if(!target)row.append(remove);list.append(row);
     }
   }
   for(const id of ['spMonth','spPeriod','spUnit','spView','spGrouped'])document.getElementById(id).addEventListener('change',render);

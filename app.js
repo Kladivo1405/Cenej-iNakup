@@ -945,7 +945,9 @@ function calc(store,today){
 function renderStoreNavigation(results){
  const nav=$('storeNav');
  nav.replaceChildren();
- for(const result of results){
+ const ranks=extras.ranks(results);
+ const order=[...ranks.keys(),...results.filter(r=>!ranks.has(r))];
+ for(const result of order){
    const button=document.createElement('button');
    button.type='button';
    button.className='store-tile';
@@ -968,6 +970,13 @@ function renderStoreNavigation(results){
    if(result.rows.some(({offer})=>(offer.available_from||offer.price_valid_from||'').slice(0,10)>result.today))coverage.textContent+=' · vključuje napoved';
    if(result.excluded.length)coverage.textContent=result.rows.length+' v izračunu · '+result.excluded.length+' izpuščenih';
    button.append(mark,document.createTextNode(result.store),total,coverage);
+   if(ranks.has(result)){
+     const rank=document.createElement('small');rank.className='rank';
+     const {place,difference}=ranks.get(result);
+     if(place===1)button.classList.add('first-place');
+     rank.textContent=place+'. mesto · '+(difference?'+'+money(difference):'najceneje')+(result.unverified.length?' (ocena)':'');
+     button.append(rank);
+   }
    if(result.coupons.length){
      const note=document.createElement('small');
      note.className='offer-badge';
@@ -977,7 +986,7 @@ function renderStoreNavigation(results){
    button.onclick=()=>{
      openStore=openStore===result.store?null:result.store;
      render();
-     nav.children[results.indexOf(result)].focus();
+     nav.children[order.indexOf(result)].focus();
    };
    nav.append(button);
  }
@@ -994,6 +1003,7 @@ function showView(focus=false){
  window.dispatchEvent(new Event('wallet-view'));
  $('overviewTools').hidden=view!=='overview';
  if(view==='overview'||view==='list')$(view==='overview'?'overviewReceipt':'listReceipt').append($('receiptPanel'));
+ extras.navigate(view);
  if(view==='analytics')spending.render();
  if(view==='list'||view==='overview')render();
  if(view==='prices'){
@@ -1256,7 +1266,7 @@ function renderStoreProduct(item,store){
  }
  renderOfferPicker(item,store,line,rows);
  if(sharedEditor&&savedPick(item,store)&&!offer){const reset=document.createElement('button');reset.type='button';reset.className='soft';reset.textContent='Počisti skupno izbiro';reset.onclick=()=>saveSharedPick(item,store,null,reset);line.append(reset);}
- if(offer)line.append(toggle);
+ if(offer)line.append(toggle,extras.historyButton(offer));
  const hasUpcoming=renderUpcoming(item,store,line);
  if(!offer&&!savedPick(item,store)&&!hasUpcoming&&!receipt)renderFlyerPrice(item,store,line);
  if(offer?.lastKnown&&!rows.length&&!hasUpcoming&&Object.hasOwn(offers,item.id)&&!failures[item.id]){
@@ -1274,6 +1284,7 @@ function render(){
  const pending=pendingItems();
  $('listCount').textContent=pending.length;
  $('listCount').hidden=!pending.length;
+ extras.update();
  if(!onList&&!onPrices)return;
  $('priceEmpty').textContent=items.length?'Vsi izdelki na tem seznamu so označeni kot kupljeni.':'Najprej dodaj izdelke na listek.';
  $('priceEmpty').hidden=Boolean(pending.length);
@@ -1309,7 +1320,7 @@ function render(){
  }
 }
 couponRenderDay=couponDay.format(new Date());
-const results=STORES.map(store=>calc(store,couponRenderDay)),complete=results.filter(x=>!x.missing.length&&!x.excluded.length&&pending.length),confirmed=complete.filter(x=>!x.unverified.length&&!x.discount),winner=[...confirmed].sort((a,b)=>a.total-b.total)[0],infoWinner=[...complete].sort((a,b)=>a.total-b.total)[0];$('winner').textContent=winner?winner.store+' · '+money(winner.total):'—';$('winnerNote').textContent=winner?'Najcenejša popolna košarica s potrjenimi cenami.':'Nobena trgovina nima potrjenih cen za vse izdelke.';let info=$('infoSummary');if(info){info.textContent=(infoWinner||results.some(r=>r.discount))?(infoWinner?'Informativno najcenejša: '+infoWinner.store+' · '+money(infoWinner.total)+(infoWinner.discount?' (ocena s kuponom)':infoWinner.unverified.length?' (vključuje nepotrjene cene)':''):'Ni popolne informativne košarice.'):'Za primerjavo celotnega listka potrebuje trgovina ceno za vsako postavko.'}
+const results=STORES.map(store=>calc(store,couponRenderDay)),complete=[...extras.ranks(results).keys()],confirmed=complete.filter(x=>!x.unverified.length&&!x.discount),winner=[...confirmed].sort((a,b)=>a.total-b.total)[0],infoWinner=[...complete].sort((a,b)=>a.total-b.total)[0];$('winner').textContent=winner?winner.store+' · '+money(winner.total):'—';$('winnerNote').textContent=winner?'Najcenejša popolna košarica s potrjenimi cenami.':'Nobena trgovina nima potrjenih cen za vse izdelke.';let info=$('infoSummary');if(info){info.textContent=(infoWinner||results.some(r=>r.discount))?(infoWinner?'Informativno najcenejša: '+infoWinner.store+' · '+money(infoWinner.total)+(infoWinner.discount?' (ocena s kuponom)':infoWinner.unverified.length?' (vključuje nepotrjene cene)':''):'Ni popolne informativne košarice.'):'Za primerjavo celotnega listka potrebuje trgovina ceno za vsako postavko.'}
 insights.showSplit(results,pending);
 const badge=$('listWinner');
 badge.hidden=!pending.length;
@@ -1553,6 +1564,7 @@ function parseReceipt(text,store){
      if(rows.length){
        const previous=rows.at(-1);previous.use=false;
        const discount=line.match(/[-−]\s*(\d+[,.]\d{2})/);
+       if(discount)previous.savedCents=(previous.savedCents||0)+Math.round(Number(discount[1].replace(',','.'))*100);
        previous.linePaid=discount&&previous.linePaid!=null?Math.max(0,Math.round((previous.linePaid-Number(discount[1].replace(',','.')))*100)/100):null;
      }
      continue;
@@ -1805,7 +1817,7 @@ function initReceiptImport(){
      status.textContent=[receiptMessage,analysisMessage].filter(Boolean).join(' ');
      status.focus();
    }
-   if(accepted.length)render();
+   if(accepted.length||analysed)render();
  };
 }
 function localNotebookPrices(){
@@ -1990,6 +2002,7 @@ if(!localStorage.getItem('cn_sb_url')&&!localStorage.getItem('cn_sb_key')){
  localStorage.setItem('cn_sb_url',accountProject);
  localStorage.setItem('cn_sb_key',accountPublicKey);
 }
+extras.setup();
 insights.setup();
 initProfiles();
 showView();

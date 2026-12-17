@@ -323,5 +323,5 @@ const insights=(()=>{
       $('adminPanel').hidden=true;
     });
   }
-  return {revision:()=>purchaseRevision,shareNames,aliases,suggest,remember,preference,learned,load,split,showSplit,lights,setup,predictions};
+  return {recent:()=>picks.slice(),revision:()=>purchaseRevision,shareNames,aliases,suggest,remember,preference,learned,load,split,showSplit,lights,setup,predictions};
 })();
