@@ -110,10 +110,11 @@ input::placeholder{color:#a4b0a6}
 .line>.lidl-plus-price{margin:8px 0}.line>.offer-badge{display:block;margin:6px 0}.lidl-plus-price{display:grid;gap:3px;border-left:3px solid #85ace8;background:#182c43;padding:6px 7px;border-radius:4px;color:#edf5ee}
 .offer-note{color:#ffe2b7}
 .product-pick{margin-top:auto;min-height:44px;line-height:1.15;padding:6px}
-.coupon-options{display:grid;gap:8px;margin:10px 0}
-.coupon-choice{padding:8px;border:1px solid var(--line);border-radius:9px}
+/* Long coupon labels must not widen the mobile layout viewport. */
+.coupon-options{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;margin:10px 0}
+.coupon-choice{min-width:0;overflow-wrap:anywhere;padding:8px;border:1px solid var(--line);border-radius:9px}
 .coupon-choice input{width:auto}
-.coupon-choice select{display:block;max-width:100%;margin-top:6px}
+.coupon-choice select{display:block;width:100%;max-width:100%;text-overflow:ellipsis;margin-top:6px}
 .coupon-choice button+a,.coupon-choice select+a{display:block;margin-top:7px}
 @media(min-width:600px){.offer-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media(max-width:430px){.app-nav a{font-size:14px;gap:4px}}
@@ -137,6 +138,36 @@ input::placeholder{color:#a4b0a6}
 #dealRows .line,#adminData .line{display:block;overflow-wrap:anywhere}
 #splitResult p,#adminData p{margin:6px 0 12px}
 .offerprice [role=img]{font-size:.72rem;margin-right:5px}
+#offerDialog{width:min(690px,calc(100vw - 20px));max-width:calc(100vw - 20px);overscroll-behavior:contain}
+#offerDialog .picker-head{z-index:2}
+#offerDialog .picker-head .row>div,.product-info,.product-info>*{min-width:0}
+#offerDialog .picker-controls label{max-width:100%}
+#offerDialog select{max-width:100%}
+#offerError:empty,.product-info small:empty{display:none}
+@media(max-width:599px){
+ #offerDialog{border-radius:16px;max-height:90dvh}
+ #offerDialog .picker-head{padding:10px 12px}
+ #offerDialog .picker-controls{gap:6px;margin-top:6px}
+ #offerDialog .picker-controls label{display:flex;align-items:center;gap:8px;flex:1 1 190px;font-size:13px}
+ #offerDialog select{flex:1;min-width:0;width:0;padding:7px;font-size:14px}
+ #offerReset{font-size:13px;padding:7px}
+ #offerGroups{padding:0 8px 10px}
+ #offerGroups h3{margin:10px 3px 7px;font-size:14px}
+ #offerGroups .offer-grid{grid-template-columns:minmax(0,1fr);gap:7px}
+ #offerGroups .offer-card{display:grid;grid-template-columns:clamp(68px,21vw,88px) minmax(0,1fr);align-content:start;gap:7px 10px;padding:9px}
+ #offerGroups .product-photo{grid-area:1/1/3/2;align-self:start;aspect-ratio:auto;height:90px;overflow:visible;margin-bottom:46px}
+ #offerGroups .product-photo img{border-radius:8px}
+ #offerGroups .favourite-star{top:calc(100% + 3px);right:50%;transform:translateX(50%);font-size:23px}
+ #offerGroups .product-info{grid-row:1;grid-template-columns:auto minmax(0,1fr);gap:3px 8px;align-items:baseline}
+ #offerGroups .offer-card>:not(.product-photo){grid-column:2}
+ #offerGroups .product-info>*{grid-column:1/-1}
+ #offerGroups .product-info strong{font-size:14px;line-height:1.3}
+ #offerGroups .product-info .product-price{grid-column:1;font-size:18px}
+ #offerGroups .product-info .product-price+small{grid-column:2}
+ #offerGroups .product-info summary{padding:4px 0}
+ #offerGroups .product-pick{font-size:14px;width:100%}
+}
+@media(max-height:460px){#offerDialog .picker-head{position:static}}
 </style><link rel="stylesheet" href="./extras.css?v=1"></head><body><header><div><h1 class="brand-mark">Listk</h1></div></header><main>
 <nav class="app-nav" aria-label="Pogledi aplikacije">
  <a href="#seznami" id="overviewTab" aria-current="page">Seznami</a>
