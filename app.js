@@ -255,6 +255,33 @@ let favourites=new Set(readProfile(favouritesKey,[]));
 function favouriteId(store,offer){
  return JSON.stringify([store,nameOf(offer),brandOf(offer),offer.unit,offer.lidl_variant].map(normalize));
 }
+// Keep the original keys for existing stars and store display labels separately.
+function setFavourite(id,offer){
+ const next=new Set(favourites);
+ if(offer)next.add(id);else next.delete(id);
+ writeProfile(favouritesKey,[...next]);
+ favourites=next;
+ const key=favouritesKey+'_labels';
+ const labels=readProfile(key,{});
+ if(offer)labels[id]=[nameOf(offer),brandOf(offer),offer.unit,offer.lidl_variant];
+ else delete labels[id];
+ try{writeProfile(key,labels)}catch{ /* The normalized key still contains the product. */ }
+}
+function favouriteProducts(){
+ const labels=readProfile(favouritesKey+'_labels',{});
+ const rows=[];
+ for(const id of favourites){
+   let fields;
+   try{fields=JSON.parse(id)}catch{continue}
+   if(!Array.isArray(fields)||typeof fields[1]!=='string'||!fields[1])continue;
+   const [shop,title,brand,unit,variant]=fields;
+   const store=STORES.find(s=>normalize(s)===shop);
+   if(!store)continue;
+   const [name,maker,pack,kind]=labels[id]||[title[0].toUpperCase()+title.slice(1),brand,unit,variant];
+   rows.push({id,store,name,brand:maker,unit:pack,lidl_variant:kind});
+ }
+ return rows.reverse();
+}
 function isFavourite(store,offer){return favourites.has(favouriteId(store,offer));}
 function renderOfferPicker(item,store,line,rows){
  if(!rows.length&&!savedPick(item,store)&&!(store==='Spar'&&sparCoffeePaging.has(offers[item.id])))return;
@@ -411,8 +438,8 @@ function productCard(item,store,offer,current,refresh){
  star.setAttribute('aria-pressed',String(favourites.has(id)));
  star.setAttribute('aria-label','Priljubljeni izdelek: '+name);
  star.onclick=()=>{
-   if(favourites.has(id))favourites.delete(id);else favourites.add(id);
-   writeProfile(favouritesKey,[...favourites]);
+   try{setFavourite(id,favourites.has(id)?null:offer)}
+   catch{$('offerError').textContent='Zvezdice ni bilo mogoče shraniti na napravi.';return;}
    if(offerDialog.open){
      render();
      offerOrigin=[...document.querySelectorAll('.offer-open')].find(button=>button.dataset.offerItem===item.id);
@@ -733,13 +760,17 @@ function add(){const name=$('newItem').value.trim();if(!name)return;
    });
    return;
  }
+ addPersonalProduct(name);$('newItem').value='';render();
+}
+function addPersonalProduct(name){
  const existing=items.find(item=>choiceKey(item,'')===choiceKey({name},''));
  if(existing){
    existing.qty=existing.bought?1:existing.qty+1;
    existing.bought=false;
  }
  else items.push({id:(crypto.randomUUID?crypto.randomUUID():String(Date.now()+Math.random())),name,qty:1});
- rememberProduct(name);$('newItem').value='';persist();render()}
+ rememberProduct(name);persist();
+}
 function modify(id,delta){if(sharedEditor)return editShared('quantity',{id,delta});items=items.map(i=>i.id===id?{...i,qty:Math.max(1,i.qty+delta)}:i);persist();render()}
 function remove(id){if(sharedEditor)return editShared('remove',{id});items=items.filter(i=>i.id!==id);delete offers[id];delete alternatives[id];delete upcoming[id];persist();render()}
 const couponSources={
