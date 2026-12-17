@@ -297,7 +297,7 @@ const extras=(()=>{
      if(i.bought){bought++;if(cents==null)missing++;else total+=cents}
      const line=el('label',null,'shop-check'+(i.bought?' done':''));
      const check=el('input');check.type='checkbox';check.checked=!!i.bought;check.disabled=shop.saving;
-     const text=el('span',i.qty+' × '+i.name);
+     const text=el('span',i.qty+' × '+i.name+(i.recipeAmount?' · '+i.recipeAmount:''));
      if(offer)text.append(el('small',[nameOf(offer),offer.unit,offer.lastKnown?'Zadnja cena':'',future?'Še ne velja':'',validityLabel(offer)].filter(Boolean).join(' · ')));
      line.append(check,text,el('b',cents===null?'—':eur(cents)));rows.append(line);
      check.onchange=async()=>{

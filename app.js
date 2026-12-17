@@ -1023,9 +1023,9 @@ function renderStoreNavigation(results){
  }
 }
 function showView(focus=false){
- const view={'#cene':'prices','#listek':'list','#kartice':'cards','#analitika':'analytics'}[location.hash]||'overview';
+ const view={'#cene':'prices','#listek':'list','#recept':'recipe','#kartice':'cards','#analitika':'analytics'}[location.hash]||'overview';
  if(view!=='prices'&&offerDialog.open)offerDialog.close();
- for(const panel of ['overview','list','prices','cards','analytics']){
+ for(const panel of ['overview','list','prices','cards','analytics','recipe']){
    $(panel+'View').hidden=panel!==view;
    const tab=$(panel+'Tab');
    if(panel===view)tab.setAttribute('aria-current','page');
@@ -1335,7 +1335,7 @@ function render(){
  for(const i of [...sorted,...items.filter(item=>item.bought)]){
    const div=document.createElement('div');
    div.className='line row'+(i.bought?' is-bought':'');
-   div.innerHTML=`<label class="check-item"><input type="checkbox"><span>${esc(i.name)}</span></label><div class="qty"><button class="light" data-act="minus" aria-label="Zmanjšaj količino">−</button><b>${i.qty}</b><button class="light" data-act="plus" aria-label="Povečaj količino">+</button><button class="delete" data-act="remove" aria-label="Odstrani izdelek">✕</button></div>`;
+   div.innerHTML=`<label class="check-item"><input type="checkbox"><span>${esc(i.name)}${i.recipeAmount?'<br><small>'+esc(i.recipeAmount)+'</small>':''}</span></label><div class="qty"><button class="light" data-act="minus" aria-label="Zmanjšaj količino">−</button><b>${i.qty}</b><button class="light" data-act="plus" aria-label="Povečaj količino">+</button><button class="delete" data-act="remove" aria-label="Odstrani izdelek">✕</button></div>`;
    const check=div.querySelector('input');
    check.checked=Boolean(i.bought);
    check.dataset.itemId=i.id;
